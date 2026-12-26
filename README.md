@@ -77,9 +77,12 @@ runners.
 
 The application includes the routes for runners and says which files it wants.
 `on_synced` is called when a source has new content, and returns the problems
-the application found in it:
+the application found in it. In this example, `app` is your FastAPI application:
 
 ```python
+from sqlalchemy.orm import sessionmaker
+
+from purveyor.cipher import Cipher
 from purveyor.sync.content import files
 from purveyor.web import RunnerApi, add_error_handler, runner_router
 

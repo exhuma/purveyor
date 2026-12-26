@@ -122,7 +122,13 @@ def claim(
 
 
 def _queue_due(session: Session, now: datetime) -> None:
-    due = session.scalars(select(Source).where(Source.next_sync_at <= now))
+    # In a fixed order, so that two runners can't wait for each other.
+    due = session.scalars(
+        select(Source)
+        .where(Source.next_sync_at <= now)
+        .order_by(Source.id)
+        .with_for_update(skip_locked=True)
+    )
     for source in due.all():
         source.next_sync_at = now + timedelta(seconds=source.interval_seconds)
         request_sync(session, source.id, now)
