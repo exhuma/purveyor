@@ -26,6 +26,10 @@ def upgrade() -> None:
         sa.Column("created_at", UtcDateTime(), nullable=False),
     )
     op.create_table(
+        "purveyor_former_space",
+        sa.Column("slug", sa.String(63), primary_key=True),
+    )
+    op.create_table(
         "purveyor_member",
         _space_id(primary_key=True),
         sa.Column("subject", sa.String(255), primary_key=True),
@@ -67,6 +71,7 @@ def downgrade() -> None:
     op.drop_table("purveyor_invitation")
     op.drop_table("purveyor_role_grant")
     op.drop_table("purveyor_member")
+    op.drop_table("purveyor_former_space")
     op.drop_table("purveyor_space")
 
 

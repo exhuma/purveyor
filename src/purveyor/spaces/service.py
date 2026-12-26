@@ -11,10 +11,10 @@ import uuid
 from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, InvalidRequestError
 from sqlalchemy.orm import Session
 
 from purveyor.clock import Clock, utc_now
@@ -25,7 +25,14 @@ from purveyor.errors import (
     NotFoundError,
 )
 from purveyor.identity import Principal
-from purveyor.spaces.models import Invitation, Member, RoleGrant, Space
+from purveyor.spaces.models import (
+    FormerSpace,
+    Invitation,
+    Member,
+    RoleGrant,
+    Space,
+)
+from purveyor.texts import checked_name, checked_text
 from purveyor.tokens import hash_token, new_token
 
 #: Permission to change a space, its people and its sources.
@@ -73,7 +80,7 @@ class SpaceService:
         """
         Create a space with *user* as its first member, with all permissions.
 
-        Raise ConflictError if *slug* is taken.
+        Raise ConflictError if *slug* is or ever was in use.
         """
         role = self._policy.create_role
         if role is not None and role not in user.roles:
@@ -87,26 +94,26 @@ class SpaceService:
         space = Space(
             slug=slug,
             name=checked_name(name),
-            description=description,
+            description=_checked_description(description),
             created_at=now,
         )
         try:
             with self._session.begin_nested():
                 self._session.add(space)
+                self._session.flush()
+                # Looked up after adding: until then, the old space may just
+                # be on its way out.
+                if self._session.get(FormerSpace, slug) is not None:
+                    raise ConflictError(
+                        f"the short name {slug!r} belonged to a deleted space"
+                    )
+                member = _new_member(space, user, now)
+                member.permissions = sorted(self._policy.permissions | {MANAGE})
+                self._session.add(member)
         except IntegrityError as error:
             raise ConflictError(
                 f"the short name {slug!r} is already in use"
             ) from error
-        self._session.add(
-            Member(
-                space_id=space.id,
-                subject=user.subject,
-                display_name=user.display_name,
-                permissions=sorted(self._policy.permissions | {MANAGE}),
-                joined_at=now,
-            )
-        )
-        self._session.flush()
         return space
 
     def permissions(
@@ -137,6 +144,8 @@ class SpaceService:
         """
         Return the space, if *user* has any permission in it.
         """
+        if not _SLUG.fullmatch(slug):
+            raise NotFoundError(f"there is no space {slug!r}")
         space = self._session.scalar(select(Space).where(Space.slug == slug))
         if space is None or not self.permissions(user, space.id):
             raise NotFoundError(f"there is no space {slug!r}")
@@ -170,7 +179,7 @@ class SpaceService:
         """
         space = self.managed(user, slug)
         space.name = checked_name(name)
-        space.description = description
+        space.description = _checked_description(description)
         space.accepts_shared_runners = accepts_shared_runners
         self._session.flush()
         return space
@@ -178,8 +187,12 @@ class SpaceService:
     def delete(self, user: Principal, slug: str) -> None:
         """
         Delete the space with everything the library stores for it.
+
+        Its short name can't be used again. Others may still trust it, such as
+        a runner that lists the spaces allowed to use a folder.
         """
         self._session.delete(self.managed(user, slug))
+        self._session.add(FormerSpace(slug=slug))
         self._session.flush()
 
     def members(self, user: Principal, slug: str) -> Sequence[Member]:
@@ -220,6 +233,8 @@ class SpaceService:
             raise NotFoundError("this person is not a member of the space")
         with self._keeping_a_manager(space):
             member.permissions = self._checked_permissions(permissions)
+            if MANAGE not in member.permissions:
+                self._drop_invitations_of(space, subject)
         return member
 
     def remove_member(self, user: Principal, slug: str, subject: str) -> None:
@@ -237,6 +252,7 @@ class SpaceService:
                     Member.space_id == space.id, Member.subject == subject
                 )
             )
+            self._drop_invitations_of(space, subject)
 
     def link_role(
         self,
@@ -251,8 +267,7 @@ class SpaceService:
         Nobody has to accept this: whoever hands out the role at the identity
         provider decides about the people.
         """
-        if not role.strip():
-            raise InvalidError("a role needs a name")
+        role = checked_text(role, "role", longest=255, empty=False)
         space = self.managed(user, slug)
         with self._keeping_a_manager(space):
             return self._session.merge(
@@ -295,7 +310,7 @@ class SpaceService:
         invitation = Invitation(
             space_id=space.id,
             token_hash=hash_token(token),
-            note=note,
+            note=_checked_note(note),
             permissions=self._checked_permissions(permissions),
             created_by=user.subject,
             expires_at=self._clock() + self._policy.invitation_lifetime,
@@ -367,14 +382,8 @@ class SpaceService:
             raise _invalid_invitation()
         member = self._session.get(Member, (space.id, user.subject))
         if member is None:
-            member = Member(
-                space_id=space.id,
-                subject=user.subject,
-                permissions=[],
-                joined_at=self._clock(),
-            )
+            member = _new_member(space, user, self._clock())
             self._session.add(member)
-        member.display_name = user.display_name
         member.permissions = sorted({*member.permissions, *permissions})
         self._session.flush()
         return space
@@ -397,13 +406,8 @@ class SpaceService:
             raise NotFoundError(f"there is no space {slug!r}")
         member = self._session.get(Member, (space.id, subject))
         if member is None:
-            member = Member(
-                space_id=space.id,
-                subject=subject,
-                display_name=display_name,
-                permissions=[],
-                joined_at=self._clock(),
-            )
+            person = Principal(subject=subject, display_name=display_name)
+            member = _new_member(space, person, self._clock())
             self._session.add(member)
         member.permissions = sorted({*member.permissions, MANAGE})
         self._session.flush()
@@ -414,7 +418,22 @@ class SpaceService:
 
         SQLite ignores this: there, a transaction has the only write lock.
         """
-        self._session.refresh(space, with_for_update=True)
+        try:
+            self._session.refresh(space, with_for_update=True)
+        except InvalidRequestError as error:
+            # Somebody has just deleted it.
+            raise NotFoundError("the space was deleted") from error
+
+    def _drop_invitations_of(self, space: Space, subject: str) -> None:
+        """
+        Keep a former manager from coming back with their own invitation.
+        """
+        self._session.execute(
+            delete(Invitation).where(
+                Invitation.space_id == space.id,
+                Invitation.created_by == subject,
+            )
+        )
 
     def _permissions_by_space(
         self, user: Principal, space_id: uuid.UUID | None = None
@@ -473,14 +492,23 @@ class SpaceService:
         return any(MANAGE in permissions for permissions in holders)
 
 
-def checked_name(name: str) -> str:
-    """
-    Return *name* without spaces around it, if its length is allowed.
-    """
-    name = name.strip()
-    if not 1 <= len(name) <= 200:
-        raise InvalidError("a name has 1 to 200 characters")
-    return name
+def _checked_note(text: str) -> str:
+    return checked_text(text, "note", longest=200, empty=True)
+
+
+def _checked_description(text: str) -> str:
+    return checked_text(text, "description", longest=5000, empty=True)
+
+
+def _new_member(space: Space, user: Principal, joined_at: datetime) -> Member:
+    return Member(
+        space_id=space.id,
+        subject=checked_text(user.subject, "user id", longest=255, empty=False),
+        # Nobody can correct a name from the provider here, so it is cut.
+        display_name=user.display_name.replace("\0", "")[:200],
+        permissions=[],
+        joined_at=joined_at,
+    )
 
 
 def _invalid_invitation() -> NotFoundError:

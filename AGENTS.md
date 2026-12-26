@@ -16,6 +16,8 @@ Read `README.md` for the purpose, the use and the commands.
 - Every query has to work on SQLite and PostgreSQL.
 - Services never commit. A change that is refused leaves nothing behind in the
   open transaction.
+- Texts from people go through `purveyor.texts`: PostgreSQL refuses some that
+  SQLite takes.
 - Whoever may not see a space gets the same answer as for a missing one.
 - A change to a table needs a migration in `src/purveyor/migrations/versions`.
   A released migration is never edited.

@@ -20,8 +20,9 @@ from purveyor.runners.service import may_serve
 from purveyor.sources.models import CredentialKind, Source
 from purveyor.sources.settings import SourceSettings, parse_settings
 from purveyor.spaces.models import Space
-from purveyor.spaces.service import SpaceService, checked_name
+from purveyor.spaces.service import SpaceService
 from purveyor.sync.queue import cancel, request_sync
+from purveyor.texts import checked_name
 
 MIN_INTERVAL = timedelta(minutes=1)
 

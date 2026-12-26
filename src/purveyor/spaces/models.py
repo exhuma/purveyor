@@ -28,6 +28,16 @@ class Space(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
+class FormerSpace(Base):
+    """
+    The short name of a deleted space, which is never given out again.
+    """
+
+    __tablename__ = "purveyor_former_space"
+
+    slug: Mapped[str] = mapped_column(String(63), primary_key=True)
+
+
 class Member(Base):
     """
     A person in a space, with the permissions given to them there.

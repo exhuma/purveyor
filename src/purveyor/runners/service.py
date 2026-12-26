@@ -15,7 +15,8 @@ from purveyor.errors import ForbiddenError, NotFoundError
 from purveyor.identity import Principal
 from purveyor.runners.models import Runner
 from purveyor.spaces.models import Space
-from purveyor.spaces.service import SpaceService, checked_name
+from purveyor.spaces.service import SpaceService
+from purveyor.texts import checked_name
 from purveyor.tokens import hash_token, new_token
 
 #: How exact ``last_seen_at`` is. Saves a write for every single request.
