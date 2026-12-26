@@ -86,7 +86,7 @@ class SpaceService:
         now = self._clock()
         space = Space(
             slug=slug,
-            name=_checked_name(name),
+            name=checked_name(name),
             description=description,
             created_at=now,
         )
@@ -157,14 +157,21 @@ class SpaceService:
         return space
 
     def update(
-        self, user: Principal, slug: str, *, name: str, description: str
+        self,
+        user: Principal,
+        slug: str,
+        *,
+        name: str,
+        description: str,
+        accepts_shared_runners: bool,
     ) -> Space:
         """
-        Change the name and the description of a space.
+        Change what a manager can set for a space.
         """
         space = self.managed(user, slug)
-        space.name = _checked_name(name)
+        space.name = checked_name(name)
         space.description = description
+        space.accepts_shared_runners = accepts_shared_runners
         self._session.flush()
         return space
 
@@ -466,7 +473,10 @@ class SpaceService:
         return any(MANAGE in permissions for permissions in holders)
 
 
-def _checked_name(name: str) -> str:
+def checked_name(name: str) -> str:
+    """
+    Return *name* without spaces around it, if its length is allowed.
+    """
     name = name.strip()
     if not 1 <= len(name) <= 200:
         raise InvalidError("a name has 1 to 200 characters")

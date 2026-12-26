@@ -67,6 +67,42 @@ can be shown to the user.
 If your application uses Alembic, run `upgrade` before your own migrations and
 exclude the tables that start with `purveyor_` from autogeneration.
 
+## Sources and runners
+
+A space takes its files from **sources**: git repositories, projects on a
+GitLab server, or folders. The application does not read them itself. A
+**runner** asks it for work, reads the source and delivers the files over HTTP.
+A runner belongs to one space, or it is shared by all spaces that accept shared
+runners.
+
+The application includes the routes for runners and says which files it wants.
+`on_synced` is called when a source has new content, and returns the problems
+the application found in it:
+
+```python
+from purveyor.sync.content import files
+from purveyor.web import RunnerApi, add_error_handler, runner_router
+
+
+def on_synced(session, source):
+    for file in files(session, source.id):
+        ...  # take over file.path and file.content
+    return []
+
+
+api = RunnerApi(
+    sessions=sessionmaker(engine),
+    cipher=Cipher(key),  # Cipher.new_key() makes a key; keep it secret
+    include=("**/*.md",),
+    on_synced=on_synced,
+)
+app.include_router(runner_router(api), prefix="/api/runner")
+add_error_handler(app)
+```
+
+`SourceService` and `RunnerService` manage sources and runners for the user.
+[The runner interface](docs/runner-interface.md) describes what runners send.
+
 ## What belongs here
 
 Only what every application with spaces needs. The library knows a single

@@ -1,0 +1,196 @@
+"""
+Create runners, recognise them by their token and know what they can do.
+"""
+
+import uuid
+from collections.abc import Sequence
+from datetime import timedelta
+
+from pydantic import BaseModel
+from sqlalchemy import delete, or_, select
+from sqlalchemy.orm import Session
+
+from purveyor.clock import Clock, utc_now
+from purveyor.errors import ForbiddenError, NotFoundError
+from purveyor.identity import Principal
+from purveyor.runners.models import Runner
+from purveyor.spaces.models import Space
+from purveyor.spaces.service import SpaceService, checked_name
+from purveyor.tokens import hash_token, new_token
+
+#: How exact ``last_seen_at`` is. Saves a write for every single request.
+_SEEN_STEP = timedelta(seconds=30)
+
+
+class Offer(BaseModel):
+    """
+    A folder or an access token in the configuration of a runner.
+
+    Only the *name* is known here, never the path or the token. *spaces* are
+    the short names of the spaces that may use it.
+    """
+
+    name: str
+    spaces: frozenset[str]
+
+
+class Capabilities(BaseModel):
+    """
+    What a runner can do, as it says itself.
+    """
+
+    adapters: frozenset[str] = frozenset()
+    folders: tuple[Offer, ...] = ()
+    credentials: tuple[Offer, ...] = ()
+
+    def has_folder(self, name: str, space: str) -> bool:
+        """
+        Return whether *space* may use the folder.
+        """
+        return _offered(self.folders, name, space)
+
+    def has_credential(self, name: str, space: str) -> bool:
+        """
+        Return whether *space* may use the access token.
+        """
+        return _offered(self.credentials, name, space)
+
+
+class RunnerService:
+    """
+    Manage runners. Like SpaceService, it never commits.
+    """
+
+    def __init__(
+        self, session: Session, spaces: SpaceService, clock: Clock = utc_now
+    ) -> None:
+        """
+        Use *spaces* to check what a user may do.
+        """
+        self._session = session
+        self._spaces = spaces
+        self._clock = clock
+
+    def create(
+        self, user: Principal, slug: str, *, name: str
+    ) -> tuple[Runner, str]:
+        """
+        Create a runner for a space and return it with its token.
+
+        The token can't be read again later.
+        """
+        space = self._spaces.managed(user, slug)
+        return self._create(space.id, name)
+
+    def create_shared(
+        self, admin: Principal, *, name: str
+    ) -> tuple[Runner, str]:
+        """
+        Create a runner for all spaces that accept shared runners.
+        """
+        _require_admin(admin)
+        return self._create(None, name)
+
+    def usable(self, user: Principal, slug: str) -> Sequence[Runner]:
+        """
+        Return the runners that may work for a space.
+        """
+        space = self._spaces.managed(user, slug)
+        own = Runner.space_id == space.id
+        shared = Runner.space_id.is_(None)
+        return self._session.scalars(
+            select(Runner)
+            .where(or_(own, shared) if space.accepts_shared_runners else own)
+            .order_by(Runner.name, Runner.id)
+        ).all()
+
+    def shared(self, admin: Principal) -> Sequence[Runner]:
+        """
+        Return the shared runners, for an admin.
+        """
+        _require_admin(admin)
+        return self._session.scalars(
+            select(Runner)
+            .where(Runner.space_id.is_(None))
+            .order_by(Runner.name, Runner.id)
+        ).all()
+
+    def delete(self, user: Principal, slug: str, runner_id: uuid.UUID) -> None:
+        """
+        Delete a runner of a space. Its token stops working at once.
+        """
+        space = self._spaces.managed(user, slug)
+        self._session.execute(
+            delete(Runner).where(
+                Runner.space_id == space.id, Runner.id == runner_id
+            )
+        )
+
+    def delete_shared(self, admin: Principal, runner_id: uuid.UUID) -> None:
+        """
+        Delete a shared runner.
+        """
+        _require_admin(admin)
+        self._session.execute(
+            delete(Runner).where(
+                Runner.space_id.is_(None), Runner.id == runner_id
+            )
+        )
+
+    def _create(
+        self, space_id: uuid.UUID | None, name: str
+    ) -> tuple[Runner, str]:
+        token = new_token("run")
+        runner = Runner(
+            space_id=space_id,
+            name=checked_name(name),
+            token_hash=hash_token(token),
+            created_at=self._clock(),
+        )
+        self._session.add(runner)
+        self._session.flush()
+        return runner, token
+
+
+def authenticate(
+    session: Session, token: str, clock: Clock = utc_now
+) -> Runner:
+    """
+    Return the runner that *token* belongs to, and note that it was here.
+
+    Raise NotFoundError for an unknown token.
+    """
+    runner = session.scalar(
+        select(Runner).where(Runner.token_hash == hash_token(token))
+    )
+    if runner is None:
+        raise NotFoundError("this runner token is not valid")
+    now = clock()
+    if runner.last_seen_at is None or now - runner.last_seen_at > _SEEN_STEP:
+        runner.last_seen_at = now
+    return runner
+
+
+def capabilities(runner: Runner) -> Capabilities:
+    """
+    Return what the runner said it can do.
+    """
+    return Capabilities.model_validate(runner.capabilities)
+
+
+def may_serve(runner: Runner, space: Space) -> bool:
+    """
+    Return whether the runner is allowed to work for the space at all.
+    """
+    if runner.shared:
+        return space.accepts_shared_runners
+    return runner.space_id == space.id
+
+
+def _offered(offers: Sequence[Offer], name: str, space: str) -> bool:
+    return any(o.name == name and space in o.spaces for o in offers)
+
+
+def _require_admin(user: Principal) -> None:
+    if not user.is_admin:
+        raise ForbiddenError("only admins may manage shared runners")
