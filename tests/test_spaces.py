@@ -144,6 +144,62 @@ def test_unlinking_a_role_ends_the_access(spaces: SpaceService) -> None:
     assert _slugs(spaces, ("staff",)) == []
 
 
+def test_former_manager_cannot_come_back(spaces: SpaceService) -> None:
+    """
+    Ensure an invitation is void once its author may no longer invite.
+    """
+    for end in (
+        lambda: spaces.remove_member(ANN, "kitchen", BEN.subject),
+        lambda: spaces.set_member_permissions(
+            ANN, "kitchen", BEN.subject, ["taste"]
+        ),
+    ):
+        _join(spaces, MANAGE)
+        _, token = spaces.invite(BEN, "kitchen", [MANAGE])
+        end()
+        with pytest.raises(NotFoundError):
+            spaces.accept_invitation(BEN, token)
+
+
+def test_short_name_of_a_deleted_space_stays_taken(
+    spaces: SpaceService,
+) -> None:
+    """
+    Ensure nobody can pose as a deleted space by taking its short name.
+    """
+    spaces.delete(ANN, "kitchen")
+    with pytest.raises(ConflictError):
+        spaces.create(BEN, slug="kitchen", name="Kitchen")
+    assert spaces.visible(BEN) == []
+
+
+@pytest.mark.parametrize("bad", ["a\0b", "x" * 5001])
+def test_texts_that_cannot_be_stored(spaces: SpaceService, bad: str) -> None:
+    """
+    Ensure every text field refuses what a database would choke on.
+    """
+    actions: list[Callable[[], object]] = [
+        lambda: spaces.create(ANN, slug="bar", name=bad),
+        lambda: spaces.create(ANN, slug="bar", name="b", description=bad),
+        lambda: spaces.link_role(ANN, "kitchen", bad, ["cook"]),
+        lambda: spaces.invite(ANN, "kitchen", ["cook"], note=bad),
+    ]
+    for action in actions:
+        with pytest.raises(InvalidError):
+            action()
+    with pytest.raises(NotFoundError):
+        spaces.get(ANN, bad)
+
+
+def test_odd_names_from_the_provider(spaces: SpaceService) -> None:
+    """
+    Ensure a person with an endless display name can still get in.
+    """
+    _, token = spaces.invite(ANN, "kitchen", ["cook"])
+    spaces.accept_invitation(person("z" * 300, id_="z"), token)
+    assert len(spaces.members(ANN, "kitchen")) == 2
+
+
 def test_unknown_permissions_are_refused(spaces: SpaceService) -> None:
     """
     Ensure only permissions of the application can be given.

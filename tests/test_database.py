@@ -101,6 +101,25 @@ def test_two_managers_leaving_at_once(engine: Engine) -> None:
     assert isinstance(refused, ConflictError)
 
 
+def test_managing_a_space_that_is_being_deleted(engine: Engine) -> None:
+    """
+    Ensure a change to a space that disappears meanwhile is refused.
+    """
+    ann = person("ann")
+    with Session(engine) as session:
+        spaces = SpaceService(session, PANTRY)
+        spaces.create(ann, slug="kitchen", name="Kitchen")
+        session.commit()
+
+    refused = _overlap(
+        engine,
+        lambda spaces: spaces.delete(ann, "kitchen"),
+        lambda spaces: spaces.invite(ann, "kitchen", ["cook"]),
+    )
+
+    assert isinstance(refused, NotFoundError)
+
+
 def test_two_people_using_one_invitation(engine: Engine) -> None:
     """
     Ensure only one of two people gets in with the same invitation.
