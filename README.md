@@ -1,1 +1,90 @@
 # purveyor
+
+Shared building blocks for self-hosted web applications in which teams bring
+their own content. It is used by [adriano] (architecture decisions) and
+[Quartermaster] (instruction kits).
+
+People work in **spaces**. Whoever creates a space manages it, invites others
+and can give permissions to everyone with a certain role at the identity
+provider. The application decides what else a permission allows.
+
+purveyor is a Python library, not an application of its own. It is in an early
+stage: any version before 1.0 may change its interface.
+
+## Install
+
+There are no releases on PyPI. Pin a git tag instead:
+
+```toml
+dependencies = [
+    "purveyor[postgresql] @ git+https://github.com/exhuma/purveyor@v0.1.0",
+]
+```
+
+It needs Python 3.14 or newer, and SQLite or PostgreSQL as the database. Leave
+out `[postgresql]` if you use SQLite.
+
+## Use
+
+Create the tables first. Their names start with `purveyor_`, so they can live
+in the database of your application.
+
+```python
+>>> from purveyor.database import make_engine
+>>> from purveyor.migrate import upgrade
+>>> engine = make_engine("sqlite://")
+>>> upgrade(engine)
+
+```
+
+Name the permissions of your application, and hand over the signed-in user:
+
+```python
+>>> from sqlalchemy.orm import Session
+>>> from purveyor.identity import Principal
+>>> from purveyor.spaces import SpacePolicy, SpaceService
+>>> policy = SpacePolicy(permissions=frozenset({"read", "publish"}))
+>>> ann = Principal(subject="1f3a", display_name="Ann")
+>>> ben = Principal(subject="9c07", display_name="Ben")
+
+>>> with Session(engine) as session:
+...     spaces = SpaceService(session, policy)
+...     space = spaces.create(ann, slug="platform", name="Platform team")
+...     invitation, token = spaces.invite(ann, "platform", ["read"])
+...     space = spaces.accept_invitation(ben, token)
+...     session.commit()
+...     for space, permissions in spaces.visible(ben):
+...         print(space.name, sorted(permissions))
+Platform team ['read']
+>>> engine.dispose()
+
+```
+
+The library never commits: your application ends the transaction. When a change
+is refused, it raises one of the errors in `purveyor.errors`. Their messages
+can be shown to the user.
+
+If your application uses Alembic, run `upgrade` before your own migrations and
+exclude the tables that start with `purveyor_` from autogeneration.
+
+## What belongs here
+
+Only what every application with spaces needs. The library knows a single
+permission, `manage`, and it never looks into the content of a space. Anything
+that only one application needs stays in that application.
+
+## Develop
+
+```sh
+uv sync --all-extras
+uv run ruff check . && uv run ruff format --check . && uv run mypy
+uv run pytest
+```
+
+The tests run on SQLite and on PostgreSQL. For PostgreSQL, set
+`PURVEYOR_TEST_POSTGRES_URL` to a database that the tests may wipe, such as
+`postgresql://user:password@localhost:5432/purveyor_test`. Without it, those
+tests are skipped.
+
+[adriano]: https://github.com/exhuma/adriano
+[Quartermaster]: https://github.com/exhuma/quartermaster
