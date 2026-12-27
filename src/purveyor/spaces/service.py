@@ -32,6 +32,7 @@ from purveyor.spaces.models import (
     RoleGrant,
     Space,
 )
+from purveyor.sync.content import delete_unused_blobs
 from purveyor.texts import checked_name, checked_text
 from purveyor.tokens import hash_token, new_token
 
@@ -166,14 +167,21 @@ class SpaceService:
         return space
 
     def update(
-        self, user: Principal, slug: str, *, name: str, description: str
+        self,
+        user: Principal,
+        slug: str,
+        *,
+        name: str,
+        description: str,
+        accepts_shared_runners: bool,
     ) -> Space:
         """
-        Change the name and the description of a space.
+        Change what a manager can set for a space.
         """
         space = self.managed(user, slug)
         space.name = checked_name(name)
         space.description = _checked_description(description)
+        space.accepts_shared_runners = accepts_shared_runners
         self._session.flush()
         return space
 
@@ -187,6 +195,7 @@ class SpaceService:
         self._session.delete(self.managed(user, slug))
         self._session.add(FormerSpace(slug=slug))
         self._session.flush()
+        delete_unused_blobs(self._session)
 
     def members(self, user: Principal, slug: str) -> Sequence[Member]:
         """

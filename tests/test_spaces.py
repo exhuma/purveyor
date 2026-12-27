@@ -106,7 +106,13 @@ def test_managing_needs_the_permission(spaces: SpaceService) -> None:
     """
     _join(spaces, "cook", "taste")
     changes: list[Callable[[], object]] = [
-        lambda: spaces.update(BEN, "kitchen", name="x", description=""),
+        lambda: spaces.update(
+            BEN,
+            "kitchen",
+            name="x",
+            description="",
+            accepts_shared_runners=True,
+        ),
         lambda: spaces.delete(BEN, "kitchen"),
         lambda: spaces.set_member_permissions(
             BEN, "kitchen", BEN.subject, [MANAGE]

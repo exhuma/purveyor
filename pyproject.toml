@@ -13,6 +13,9 @@ classifiers = [
 ]
 dependencies = [
     "alembic>=1.20.0",
+    "cryptography>=50.0.2",
+    "fastapi>=0.148.0",
+    "pydantic>=2.12",
     "sqlalchemy>=2.1.5",
 ]
 
@@ -21,6 +24,7 @@ postgresql = ["psycopg[binary]>=3.3.6"]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1",
     "mypy>=1.18",
     "pytest>=9.1.1",
     "ruff>=0.17.1",
@@ -36,7 +40,11 @@ packages = ["src/purveyor"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "README.md"]
 addopts = "--doctest-glob=README.md"
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # FastAPI's TestClient still uses httpx; nothing to do here.
+    "ignore:Using `httpx` with `starlette.testclient`:UserWarning",
+]
 
 [tool.mypy]
 strict = true
@@ -47,12 +55,20 @@ line-length = 80
 target-version = "py314"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "D", "C90", "B", "UP", "S"]
+select = ["E", "F", "I", "D", "C90", "B", "UP", "S", "TID251"]
 # The project puts the quotes of a docstring on lines of their own.
 ignore = ["D200", "D203", "D212"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Query", "fastapi.Path"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"purveyor".msg = "Migrations must keep working while the library changes."
+
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101"]
+# The ban above is for migrations only.
+"!src/purveyor/migrations/versions/*" = ["TID251"]
