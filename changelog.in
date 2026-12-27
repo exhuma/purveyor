@@ -1,0 +1,6 @@
+# -*- changelog-version: 2.0 -*-
+# -*- release-nodes: 3 -*-
+# -*- release-file: changelog-releases.yaml -*-
+# -*- issue-url-template: https://github.com/exhuma/purveyor/issues/{id} -*-
+# version   ; type    ; subject                       ; issues ;i;h; detail
+unreleased  ; added   ; Manage spaces with members, invitations and linked roles ; ; ; ;
