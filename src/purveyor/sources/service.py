@@ -2,6 +2,7 @@
 Add, change and remove the sources of a space.
 """
 
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from purveyor._logs import by
 from purveyor.cipher import Cipher
 from purveyor.clock import Clock, utc_now
 from purveyor.errors import InvalidError, NotFoundError
@@ -29,6 +31,8 @@ MIN_INTERVAL = timedelta(minutes=1)
 MAX_INTERVAL = timedelta(days=30)
 #: How many sources a space can have.
 MAX_SOURCES = 50
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +130,7 @@ class SourceService:
         self._set_credential(source, parsed, credential)
         self._session.add(source)
         self._session.flush()
+        _log.info("Source added", extra=_about(user, slug, source))
         request_sync(self._session, source.id, self._clock())
         return source
 
@@ -170,6 +175,7 @@ class SourceService:
         source.interval_seconds = seconds
         source.next_sync_at = self._clock() + interval
         self._session.flush()
+        _log.info("Source changed", extra=_about(user, slug, source))
         # A running job still works with the old settings.
         cancel(self._session, source.id, self._clock())
         request_sync(self._session, source.id, self._clock())
@@ -194,9 +200,12 @@ class SourceService:
         Remove a source with the files that came from it.
         """
         space = self._spaces.managed(user, slug)
-        self._session.delete(self._get(space, source_id))
+        source = self._get(space, source_id)
+        about = _about(user, slug, source)
+        self._session.delete(source)
         self._session.flush()
         delete_unused_blobs(self._session)
+        _log.info("Source removed", extra=about)
 
     def sync_now(
         self, user: Principal, slug: str, source_id: uuid.UUID
@@ -252,6 +261,13 @@ class SourceService:
             case _:
                 source.credential_kind = CredentialKind.NONE
                 source.credential = ""
+
+
+def _about(user: Principal, slug: str, source: Source) -> dict[str, object]:
+    return by(user, slug) | {
+        "purveyor.source.id": str(source.id),
+        "purveyor.source.adapter": source.adapter,
+    }
 
 
 def _checked_interval(interval: timedelta) -> int:

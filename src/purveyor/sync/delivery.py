@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from purveyor._tracing import span
 from purveyor.clock import Clock, utc_now
 from purveyor.errors import ConflictError, InvalidError
 from purveyor.paths import checked_path
@@ -126,7 +127,27 @@ class Delivery:
         A file with a known path and version needs no sending. Listing the
         same collection again replaces the earlier list.
         """
-        job = self._running(job_id, attempt)
+        with span(
+            "purveyor.files.list",
+            {
+                "purveyor.job.id": str(job_id),
+                "purveyor.files.listed": len(files),
+            },
+        ) as current:
+            wanted = self._list(
+                self._running(job_id, attempt), key, name, revision, files
+            )
+            current.set_attribute("purveyor.files.wanted", len(wanted))
+        return wanted
+
+    def _list(
+        self,
+        job: Job,
+        key: str,
+        name: str,
+        revision: str,
+        files: Sequence[ListedFile],
+    ) -> list[str]:
         self._check_listing(files)
         self._check_total(job, key, files)
         present = self._present(job.source_id, key)
@@ -253,6 +274,20 @@ class Delivery:
         job = self._running(job_id, attempt, or_ended_as=JobState.SUCCEEDED)
         if job.state != JobState.RUNNING:
             return
+        about = {
+            "purveyor.job.id": str(job.id),
+            "purveyor.source.id": str(job.source_id),
+        }
+        with span("purveyor.sync.apply", about):
+            source = self._apply(job, complete=complete)
+            with span("purveyor.sync.on_synced", about):
+                found = [*problems, *on_synced(self._session, source)]
+            self._close(job, JobState.SUCCEEDED, found)
+
+    def _apply(self, job: Job, *, complete: bool) -> Source:
+        """
+        Replace the present collections of the source, and return it.
+        """
         delivered = self._session.scalars(
             select(Collection).where(Collection.job_id == job.id)
         ).all()
@@ -267,9 +302,7 @@ class Delivery:
         for collection in delivered:
             collection.job_id = None
         self._session.flush()
-        source = self._session.get_one(Source, job.source_id)
-        found = [*problems, *on_synced(self._session, source)]
-        self._close(job, JobState.SUCCEEDED, found)
+        return self._session.get_one(Source, job.source_id)
 
     def fail(
         self, job_id: uuid.UUID, attempt: int, problems: Sequence[Problem]

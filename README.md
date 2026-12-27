@@ -112,6 +112,7 @@ the person who added it leaves the space; delete it if they still have it.
 [The runner interface](docs/runner-interface.md) describes what runners send.
 [From one person to a large company](docs/deployments.md) shows how much of all
 this a deployment needs, and how it grows.
+[Logs and traces](docs/observability.md) lists what the library reports.
 
 ## Scope
 

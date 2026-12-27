@@ -6,6 +6,7 @@ application, which names them in :class:`SpacePolicy` and decides what they
 allow.
 """
 
+import logging
 import re
 import uuid
 from collections.abc import Collection, Iterator, Sequence
@@ -17,6 +18,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
 from sqlalchemy.orm import Session
 
+from purveyor._logs import by
 from purveyor.clock import Clock, utc_now
 from purveyor.errors import (
     ConflictError,
@@ -38,6 +40,8 @@ from purveyor.tokens import hash_token, new_token
 
 #: Permission to change a space, its people and its sources.
 MANAGE = "manage"
+
+_log = logging.getLogger(__name__)
 
 _SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
@@ -115,6 +119,7 @@ class SpaceService:
             raise ConflictError(
                 f"the short name {slug!r} is already in use"
             ) from error
+        _log.info("Space created", extra=by(user, slug))
         return space
 
     def permissions(
@@ -183,6 +188,7 @@ class SpaceService:
         space.description = _checked_description(description)
         space.accepts_shared_runners = accepts_shared_runners
         self._session.flush()
+        _log.info("Space changed", extra=by(user, slug))
         return space
 
     def delete(self, user: Principal, slug: str) -> None:
@@ -196,6 +202,7 @@ class SpaceService:
         self._session.add(FormerSpace(slug=slug))
         self._session.flush()
         delete_unused_blobs(self._session)
+        _log.info("Space deleted", extra=by(user, slug))
 
     def members(self, user: Principal, slug: str) -> Sequence[Member]:
         """
@@ -237,6 +244,14 @@ class SpaceService:
             member.permissions = self._checked_permissions(permissions)
             if MANAGE not in member.permissions:
                 self._drop_invitations_of(space, subject)
+        _log.info(
+            "Permissions of a member changed",
+            extra=by(user, slug)
+            | {
+                "purveyor.member.id": subject,
+                "purveyor.permissions": member.permissions,
+            },
+        )
         return member
 
     def remove_member(self, user: Principal, slug: str, subject: str) -> None:
@@ -249,12 +264,17 @@ class SpaceService:
         else:
             space = self.managed(user, slug)
         with self._keeping_a_manager(space):
-            self._session.execute(
-                delete(Member).where(
-                    Member.space_id == space.id, Member.subject == subject
-                )
+            removed = self._session.scalar(
+                delete(Member)
+                .where(Member.space_id == space.id, Member.subject == subject)
+                .returning(Member.subject)
             )
             self._drop_invitations_of(space, subject)
+        if removed is not None:
+            _log.info(
+                "Member removed",
+                extra=by(user, slug) | {"purveyor.member.id": subject},
+            )
 
     def link_role(
         self,
@@ -272,13 +292,22 @@ class SpaceService:
         role = checked_text(role, "role", longest=255, empty=False)
         space = self.managed(user, slug)
         with self._keeping_a_manager(space):
-            return self._session.merge(
+            grant = self._session.merge(
                 RoleGrant(
                     space_id=space.id,
                     role=role,
                     permissions=self._checked_permissions(permissions),
                 )
             )
+        _log.info(
+            "Role linked",
+            extra=by(user, slug)
+            | {
+                "purveyor.role": role,
+                "purveyor.permissions": grant.permissions,
+            },
+        )
+        return grant
 
     def unlink_role(self, user: Principal, slug: str, role: str) -> None:
         """
@@ -286,10 +315,15 @@ class SpaceService:
         """
         space = self.managed(user, slug)
         with self._keeping_a_manager(space):
-            self._session.execute(
-                delete(RoleGrant).where(
-                    RoleGrant.space_id == space.id, RoleGrant.role == role
-                )
+            unlinked = self._session.scalar(
+                delete(RoleGrant)
+                .where(RoleGrant.space_id == space.id, RoleGrant.role == role)
+                .returning(RoleGrant.role)
+            )
+        if unlinked is not None:
+            _log.info(
+                "Role unlinked",
+                extra=by(user, slug) | {"purveyor.role": role},
             )
 
     def invite(
@@ -319,6 +353,14 @@ class SpaceService:
         )
         self._session.add(invitation)
         self._session.flush()
+        _log.info(
+            "Invitation created",
+            extra=by(user, slug)
+            | {
+                "purveyor.invitation.id": str(invitation.id),
+                "purveyor.permissions": invitation.permissions,
+            },
+        )
         return invitation, token
 
     def invitations(self, user: Principal, slug: str) -> Sequence[Invitation]:
@@ -342,12 +384,20 @@ class SpaceService:
         Delete an invitation, so that its token stops working.
         """
         space = self.managed(user, slug)
-        self._session.execute(
-            delete(Invitation).where(
+        withdrawn = self._session.scalar(
+            delete(Invitation)
+            .where(
                 Invitation.space_id == space.id,
                 Invitation.id == invitation_id,
             )
+            .returning(Invitation.id)
         )
+        if withdrawn is not None:
+            _log.info(
+                "Invitation withdrawn",
+                extra=by(user, slug)
+                | {"purveyor.invitation.id": str(withdrawn)},
+            )
 
     def invited_to(self, token: str) -> tuple[Space, Invitation]:
         """
@@ -372,7 +422,8 @@ class SpaceService:
         Someone who is a member already keeps their permissions and gets
         those of the invitation as well.
         """
-        space, _ = self.invited_to(token)
+        space, invitation = self.invited_to(token)
+        invitation_id = str(invitation.id)
         self._lock(space)
         # Deleting decides: of two people with one token, one gets a row.
         permissions = self._session.scalar(
@@ -388,6 +439,14 @@ class SpaceService:
             self._session.add(member)
         member.permissions = sorted({*member.permissions, *permissions})
         self._session.flush()
+        _log.info(
+            "Invitation accepted",
+            extra=by(user, space.slug)
+            | {
+                "purveyor.invitation.id": invitation_id,
+                "purveyor.permissions": member.permissions,
+            },
+        )
         return space
 
     def appoint_manager(
@@ -413,6 +472,10 @@ class SpaceService:
             self._session.add(member)
         member.permissions = sorted({*member.permissions, MANAGE})
         self._session.flush()
+        _log.info(
+            "Manager appointed",
+            extra=by(admin, slug) | {"purveyor.member.id": subject},
+        )
 
     def _lock(self, space: Space) -> None:
         """

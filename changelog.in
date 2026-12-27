@@ -5,3 +5,4 @@
 # version   ; type    ; subject                       ; issues ;i;h; detail
 unreleased  ; added   ; Register git, GitLab and folder sources and have runners deliver their files ; ; ; ;
 unreleased  ; added   ; Manage spaces with members, invitations and linked roles ; ; ; ;
+unreleased  ; added   ; Report syncs, runners and changes to spaces as logs and OpenTelemetry spans ; ; ; ;
