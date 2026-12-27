@@ -4,3 +4,7 @@ meta:
 releases:
   "0.1.0":
     date: 2026-12-27
+    notes: |
+      The first release, with the server side only: the program that runs as a
+      runner is not part of it yet. Any version before 1.0 may change the
+      interface.
