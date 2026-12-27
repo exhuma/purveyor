@@ -13,7 +13,7 @@ grows from one to the next, and what your application has to do for it.
 | --- | --- | --- | --- |
 | Spaces | one or a few | several | many |
 | Who trusts whom | one owner | everybody | only the own team |
-| Sign-in | a fixed user | identity provider | identity provider |
+| Sign-in | a fixed user, or identity provider | identity provider | identity provider |
 | Runners | built in | built in, or one shared | shared ones and one per team |
 | Tokens for repositories | stored in the application | stored in the application | in the team's runner |
 | To operate | one container | one or two containers | the server, and each team its runner |
@@ -37,6 +37,10 @@ You create a space, add the address of a repository and are done. The
 application starts its built-in runner and registers it. You never see a
 runner token.
 
+- **Sign-in:** without it, everybody who reaches the server is you. That is fine
+  while the server, your browser and your agents are on one machine. If anything
+  connects from elsewhere, use an identity provider, also when you are the only
+  user.
 - **Folders** are offered to every space with `"spaces": ["*"]`. A new space can
   use them at once.
 - **Private repositories:** you enter the access token with the source. It is
@@ -103,8 +107,8 @@ A source names no runner unless somebody chooses one. That is why another runner
 can take over: it needs the same kinds of source, and folders and tokens of the
 same names.
 
-**Handing over a space:** the fixed user of the first profile is not the account
-you have after turning on sign-in. An admin appoints the new manager of each
+**Handing over a space:** a fixed user is not the account you have after turning
+on sign-in. An admin appoints the new manager of each
 space, who then removes the old user.
 
 ### What to decide early
@@ -125,8 +129,8 @@ The library makes no difference between the profiles. The application keeps the
 small ones simple:
 
 - **Offer a fixed user** for deployments without sign-in: the same `Principal`
-  for every request, with `is_admin=True`. Say clearly that such a server must
-  not be reachable by others.
+  for every request, with `is_admin=True`. It must be off by default. Say
+  clearly that such a server must not be reachable from other machines.
 - **Keep runners out of sight** while there is only the built-in one.
 - **Let admins appoint managers** (`SpaceService.appoint_manager`). Without it,
   nobody can take over the spaces of the fixed user.
