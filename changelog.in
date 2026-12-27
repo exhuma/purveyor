@@ -3,6 +3,6 @@
 # -*- release-file: changelog-releases.yaml -*-
 # -*- issue-url-template: https://github.com/exhuma/purveyor/issues/{id} -*-
 # version   ; type    ; subject                       ; issues ;i;h; detail
-unreleased  ; added   ; Register git, GitLab and folder sources and have runners deliver their files ; ; ; ;
-unreleased  ; added   ; Manage spaces with members, invitations and linked roles ; ; ; ;
-unreleased  ; added   ; Report syncs, runners and changes to spaces as logs and OpenTelemetry spans ; ; ; ;
+0.1.0       ; added   ; Register git, GitLab and folder sources and have runners deliver their files ; ; ; ;
+0.1.0       ; added   ; Manage spaces with members, invitations and linked roles ; ; ; ;
+0.1.0       ; added   ; Report syncs, runners and changes to spaces as logs and OpenTelemetry spans ; ; ; ;
