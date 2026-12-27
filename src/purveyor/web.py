@@ -7,6 +7,7 @@ The HTTP interface that runners use, as a FastAPI router.
 import asyncio
 import hashlib
 import json
+import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -58,6 +59,8 @@ VERSION = "1.0"
 _MAX_JSON_BYTES = 8 * 1024 * 1024
 #: Loaded with every request of the runner, so it has to stay small.
 _MAX_CAPABILITIES_BYTES = 64 * 1024
+
+_log = logging.getLogger(__name__)
 _MAX_WAIT_SECONDS = 25
 
 
@@ -236,6 +239,10 @@ class _Routes:
 
         def action(_session: Session, runner: Runner) -> dict[str, Any]:
             runner.capabilities = able.model_dump(mode="json")
+            _log.info(
+                "Runner registered",
+                extra={"purveyor.runner.id": str(runner.id)},
+            )
             return {
                 "id": str(runner.id),
                 "name": runner.name,

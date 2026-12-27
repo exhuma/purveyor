@@ -5,6 +5,7 @@ There is no background task: whenever a runner asks for work, the jobs that
 are due are queued and the ones of lost runners are given up.
 """
 
+import logging
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
@@ -31,6 +32,8 @@ KEEP_JOBS = 20
 _DUE_AT_ONCE = 100
 
 _ACTIVE = (JobState.QUEUED, JobState.RUNNING)
+
+_log = logging.getLogger(__name__)
 
 
 def request_sync(session: Session, source_id: uuid.UUID, now: datetime) -> None:
@@ -100,6 +103,7 @@ def close(
             Job.id.not_in(kept),
         )
     )
+    _log_end(job, now)
 
 
 def claim(
@@ -116,6 +120,7 @@ def claim(
         select(
             Job.id,
             Job.attempt,
+            Job.runner_id,
             Source.adapter,
             Source.settings,
             Source.credential_kind,
@@ -139,6 +144,10 @@ def claim(
             continue
         job = _take(session, row.id, row.attempt, runner, now)
         if job is not None:
+            if row.attempt:
+                lost = _about(job, row.runner_id)
+                _log.warning("Runner lost during a sync", extra=lost)
+            _log.debug("Sync started", extra=_about(job, runner.id))
             source = session.get_one(Source, job.source_id)
             return job, source, session.get_one(Space, source.space_id)
     return None
@@ -229,3 +238,33 @@ def _take(
     # What an earlier attempt delivered is of no use any more.
     session.execute(delete(Collection).where(Collection.job_id == job_id))
     return session.get_one(Job, job_id, populate_existing=True)
+
+
+def _about(job: Job, runner_id: uuid.UUID | None) -> dict[str, object]:
+    about: dict[str, object] = {
+        "purveyor.job.id": str(job.id),
+        "purveyor.source.id": str(job.source_id),
+        "purveyor.job.attempt": job.attempt,
+    }
+    if runner_id is not None:
+        about["purveyor.runner.id"] = str(runner_id)
+    return about
+
+
+def _log_end(job: Job, now: datetime) -> None:
+    """
+    Sum up the whole job in one record.
+    """
+    about = _about(job, job.runner_id) | {
+        "purveyor.job.state": str(job.state),
+        "purveyor.job.duration": (now - job.created_at).total_seconds(),
+        "purveyor.job.problems": len(job.problems),
+    }
+    level = logging.INFO
+    if job.state == JobState.FAILED:
+        code = job.problems[0]["code"] if job.problems else "unknown"
+        about["error.type"] = code
+        # Somebody changed the source: nothing is wrong.
+        if code != "superseded":
+            level = logging.WARNING
+    _log.log(level, "Sync finished", extra=about)

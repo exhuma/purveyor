@@ -2,6 +2,7 @@
 Create runners, recognise them by their token and know what they can do.
 """
 
+import logging
 import uuid
 from collections.abc import Sequence
 from datetime import timedelta
@@ -10,6 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
+from purveyor._logs import by
 from purveyor.clock import Clock, utc_now
 from purveyor.errors import (
     ConflictError,
@@ -33,6 +35,8 @@ MAX_RUNNERS = 20
 
 #: How exact ``last_seen_at`` is. Saves a write for every single request.
 _SEEN_STEP = timedelta(seconds=30)
+
+_log = logging.getLogger(__name__)
 
 
 class Offer(BaseModel):
@@ -108,7 +112,7 @@ class RunnerService:
         )
         if (count or 0) >= MAX_RUNNERS:
             raise InvalidError(f"a space has {MAX_RUNNERS} runners at most")
-        return self._create(space.id, name)
+        return self._create(space.id, name, by(user, slug))
 
     def create_shared(
         self, admin: Principal, *, name: str
@@ -117,7 +121,7 @@ class RunnerService:
         Create a runner for all spaces that accept shared runners.
         """
         _require_admin(admin)
-        return self._create(None, name)
+        return self._create(None, name, {"user.id": admin.subject})
 
     def usable(self, user: Principal, slug: str) -> Sequence[Runner]:
         """
@@ -150,7 +154,7 @@ class RunnerService:
         Raise ConflictError while a source names this runner.
         """
         space = self._spaces.managed(user, slug)
-        self._delete(Runner.space_id == space.id, runner_id)
+        self._delete(Runner.space_id == space.id, runner_id, by(user, slug))
 
     def delete_shared(self, admin: Principal, runner_id: uuid.UUID) -> None:
         """
@@ -159,9 +163,16 @@ class RunnerService:
         Raise ConflictError while a source names this runner.
         """
         _require_admin(admin)
-        self._delete(Runner.space_id.is_(None), runner_id)
+        self._delete(
+            Runner.space_id.is_(None), runner_id, {"user.id": admin.subject}
+        )
 
-    def _delete(self, which: ColumnElement[bool], runner_id: uuid.UUID) -> None:
+    def _delete(
+        self,
+        which: ColumnElement[bool],
+        runner_id: uuid.UUID,
+        who: dict[str, object],
+    ) -> None:
         runner = self._session.scalar(
             select(Runner)
             .where(which, Runner.id == runner_id)
@@ -178,9 +189,12 @@ class RunnerService:
             )
         self._session.delete(runner)
         self._session.flush()
+        _log.info(
+            "Runner deleted", extra=who | {"purveyor.runner.id": str(runner_id)}
+        )
 
     def _create(
-        self, space_id: uuid.UUID | None, name: str
+        self, space_id: uuid.UUID | None, name: str, who: dict[str, object]
     ) -> tuple[Runner, str]:
         token = new_token("run")
         runner = Runner(
@@ -191,6 +205,9 @@ class RunnerService:
         )
         self._session.add(runner)
         self._session.flush()
+        _log.info(
+            "Runner created", extra=who | {"purveyor.runner.id": str(runner.id)}
+        )
         return runner, token
 
 
@@ -208,6 +225,7 @@ def authenticate(
         .with_for_update(read=True, key_share=True)
     )
     if runner is None:
+        _log.warning("Runner token refused")
         raise NotFoundError("this runner token is not valid")
     now = clock()
     if runner.last_seen_at is None or now - runner.last_seen_at > _SEEN_STEP:

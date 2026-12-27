@@ -25,6 +25,10 @@ Read `README.md` for the purpose, the use and the commands.
 - Texts from people go through `purveyor.texts`: PostgreSQL refuses some that
   SQLite takes.
 - Whoever may not see a space gets the same answer as for a missing one.
+- Log messages never change; values go into `extra`. No names, notes, addresses
+  or tokens, only ids and short names of spaces. New logs and spans go into
+  `docs/observability.md` and into a test: others build alerts on them.
+- No metrics in here. They belong to the application.
 - A change to a table needs a migration in `src/purveyor/migrations/versions`.
   A released migration is never edited. Migrations never import from
   `purveyor`: they have to run unchanged while the library moves on. Use plain
