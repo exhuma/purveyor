@@ -20,7 +20,9 @@ Read `README.md` for the purpose, the use and the commands.
   SQLite takes.
 - Whoever may not see a space gets the same answer as for a missing one.
 - A change to a table needs a migration in `src/purveyor/migrations/versions`.
-  A released migration is never edited.
+  A released migration is never edited. Migrations never import from
+  `purveyor`: they have to run unchanged while the library moves on. Use plain
+  SQLAlchemy types, for example `sa.DateTime(timezone=True)` for `UtcDateTime`.
 - Never publish to PyPI. A release is a git tag `vX.Y.Z`.
 - Docstrings: quotes on lines of their own, at most 79 characters per line.
   Tests start theirs with "Ensure".

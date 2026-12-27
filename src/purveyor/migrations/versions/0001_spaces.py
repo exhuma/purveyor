@@ -5,8 +5,6 @@ Add spaces, members, linked roles and invitations.
 import sqlalchemy as sa
 from alembic import op
 
-from purveyor.database import UtcDateTime
-
 revision = "0001"
 down_revision = None
 branch_labels = None
@@ -23,7 +21,7 @@ def upgrade() -> None:
         sa.Column("slug", sa.String(63), nullable=False, unique=True),
         sa.Column("name", sa.String(200), nullable=False),
         sa.Column("description", sa.Text(), nullable=False),
-        sa.Column("created_at", UtcDateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_table(
         "purveyor_former_space",
@@ -35,7 +33,7 @@ def upgrade() -> None:
         sa.Column("subject", sa.String(255), primary_key=True),
         sa.Column("display_name", sa.String(200), nullable=False),
         sa.Column("permissions", sa.JSON(), nullable=False),
-        sa.Column("joined_at", UtcDateTime(), nullable=False),
+        sa.Column("joined_at", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_index(
         "ix_purveyor_member_subject", "purveyor_member", ["subject"]
@@ -57,7 +55,7 @@ def upgrade() -> None:
         sa.Column("note", sa.String(200), nullable=False),
         sa.Column("permissions", sa.JSON(), nullable=False),
         sa.Column("created_by", sa.String(255), nullable=False),
-        sa.Column("expires_at", UtcDateTime(), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_index(
         "ix_purveyor_invitation_space_id", "purveyor_invitation", ["space_id"]

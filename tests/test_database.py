@@ -11,9 +11,9 @@ from alembic.migration import MigrationContext
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from purveyor.database import Base
 from purveyor.errors import ConflictError, NotFoundError, PurveyorError
 from purveyor.spaces import MANAGE, Member, Space, SpaceService
+from purveyor.tables import metadata
 from tests.conftest import PANTRY, person
 
 
@@ -25,7 +25,7 @@ def test_migrations_match_the_models(engine: Engine) -> None:
         context = MigrationContext.configure(
             connection, opts={"version_table": "purveyor_version"}
         )
-        assert compare_metadata(context, Base.metadata) == []
+        assert compare_metadata(context, metadata) == []
 
 
 def test_dates_keep_their_moment(session: Session) -> None:

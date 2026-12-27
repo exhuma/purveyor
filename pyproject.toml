@@ -55,7 +55,7 @@ line-length = 80
 target-version = "py314"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "D", "C90", "B", "UP", "S"]
+select = ["E", "F", "I", "D", "C90", "B", "UP", "S", "TID251"]
 # The project puts the quotes of a docstring on lines of their own.
 ignore = ["D200", "D203", "D212"]
 
@@ -65,5 +65,10 @@ extend-immutable-calls = ["fastapi.Query", "fastapi.Path"]
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"purveyor".msg = "Migrations must keep working while the library changes."
+
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101"]
+# The ban above is for migrations only.
+"!src/purveyor/migrations/versions/*" = ["TID251"]

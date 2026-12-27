@@ -5,8 +5,6 @@ Add runners, sources, sync jobs and delivered files.
 import sqlalchemy as sa
 from alembic import op
 
-from purveyor.database import UtcDateTime
-
 revision = "0002"
 down_revision = "0001"
 branch_labels = None
@@ -33,8 +31,8 @@ def upgrade() -> None:
         sa.Column("name", sa.String(200), nullable=False),
         sa.Column("token_hash", sa.String(64), nullable=False, unique=True),
         sa.Column("capabilities", sa.JSON(), nullable=False),
-        sa.Column("created_at", UtcDateTime(), nullable=False),
-        sa.Column("last_seen_at", UtcDateTime()),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("last_seen_at", sa.DateTime(timezone=True)),
     )
     _index("runner", "space_id")
     op.create_table(
@@ -49,7 +47,7 @@ def upgrade() -> None:
         sa.Column("credential_kind", sa.String(10), nullable=False),
         sa.Column("credential", sa.Text(), nullable=False),
         sa.Column("interval_seconds", sa.Integer(), nullable=False),
-        sa.Column("next_sync_at", UtcDateTime(), nullable=False),
+        sa.Column("next_sync_at", sa.DateTime(timezone=True), nullable=False),
     )
     for column in ("space_id", "runner_id", "next_sync_at"):
         _index("source", column)
@@ -61,9 +59,9 @@ def upgrade() -> None:
         sa.Column("attempt", sa.Integer(), nullable=False),
         sa.Column("fingerprint", sa.String(64), nullable=False),
         _reference("runner", nullable=True, ondelete="SET NULL"),
-        sa.Column("lease_until", UtcDateTime()),
-        sa.Column("created_at", UtcDateTime(), nullable=False),
-        sa.Column("finished_at", UtcDateTime()),
+        sa.Column("lease_until", sa.DateTime(timezone=True)),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("finished_at", sa.DateTime(timezone=True)),
         sa.Column("problems", sa.JSON(), nullable=False),
     )
     _index("job", "source_id")
