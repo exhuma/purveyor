@@ -34,6 +34,7 @@ class FakeRunner:
     def register(
         self,
         *adapters: str,
+        hosts: dict[str, list[str]] | None = None,
         folders: dict[str, list[str]] | None = None,
         credentials: dict[str, list[str]] | None = None,
     ) -> Response:
@@ -47,14 +48,14 @@ class FakeRunner:
                 for name, spaces in (items or {}).items()
             ]
 
-        return self.put(
-            "/runner",
-            json={
-                "adapters": adapters or ["git"],
-                "folders": offers(folders),
-                "credentials": offers(credentials),
-            },
-        )
+        able = {
+            "adapters": adapters or ["git"],
+            "folders": offers(folders),
+            "credentials": offers(credentials),
+        }
+        if hosts is not None:
+            able["hosts"] = offers(hosts)
+        return self.put("/runner", json=able)
 
     def claim(self, wait_seconds: int = 0) -> dict[str, Any] | None:
         """

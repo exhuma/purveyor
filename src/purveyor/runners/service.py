@@ -37,7 +37,7 @@ _SEEN_STEP = timedelta(seconds=30)
 
 class Offer(BaseModel):
     """
-    A folder or an access token in the configuration of a runner.
+    A folder, access token or host in the configuration of a runner.
 
     Only the *name* is known here, never the path or the token. *spaces* are
     the short names of the spaces that may use it, or ``*`` for every space
@@ -50,12 +50,19 @@ class Offer(BaseModel):
 
 class Capabilities(BaseModel):
     """
-    What a runner can do, as it says itself.
+    What a runner can do, as it says itself. Without *hosts*, it reads any.
     """
 
     adapters: frozenset[str] = frozenset()
+    hosts: tuple[Offer, ...] | None = None
     folders: tuple[Offer, ...] = ()
     credentials: tuple[Offer, ...] = ()
+
+    def has_host(self, name: str, space: str) -> bool:
+        """
+        Return whether the runner reads from the host for *space*.
+        """
+        return self.hosts is None or _offered(self.hosts, name, space)
 
     def has_folder(self, name: str, space: str) -> bool:
         """

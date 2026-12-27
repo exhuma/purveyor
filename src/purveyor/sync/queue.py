@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from purveyor.runners.models import Runner
 from purveyor.runners.service import Capabilities, capabilities
 from purveyor.sources.models import CredentialKind, Source
+from purveyor.sources.settings import host_of
 from purveyor.spaces.models import Space
 from purveyor.sync.models import Collection, Job, JobState
 
@@ -181,8 +182,11 @@ def _give_up_lost(session: Session, now: datetime) -> None:
 
 def _has_access(able: Capabilities, row: Row[*tuple[Any, ...]]) -> bool:
     """
-    Return whether the runner has the token and the folder for a job.
+    Return whether the runner has the host, token and folder for a job.
     """
+    url = row.settings.get("url")
+    if url is not None and not able.has_host(host_of(url), row.slug):
+        return False
     if row.credential_kind == CredentialKind.RUNNER:
         if not able.has_credential(row.credential, row.slug):
             return False

@@ -50,6 +50,13 @@ def _https_url(url: str) -> str:
     return _plain_url(url, ("https",))
 
 
+def host_of(url: str) -> str:
+    """
+    Return the host in a source's address, with the port if it names one.
+    """
+    return urlsplit(url).netloc.rpartition("@")[2].lower()
+
+
 def _folder_path(path: str) -> str:
     return checked_path(path) if path else ""
 

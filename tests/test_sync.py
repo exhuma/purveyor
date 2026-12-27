@@ -411,6 +411,39 @@ def test_chosen_runner_is_the_only_one(pantry: Pantry) -> None:
     assert chosen_client.claim() is not None
 
 
+@pytest.mark.parametrize(
+    ("adapter", "settings", "host"),
+    [
+        ("git", {"url": "https://Git.example.org/a.git"}, "git.example.org"),
+        (
+            "git",
+            {"url": "ssh://git@git.example.org:2222/a.git"},
+            "git.example.org:2222",
+        ),
+        (
+            "gitlab",
+            {"url": "https://git.example.org", "groups": ["cooks"]},
+            "git.example.org",
+        ),
+    ],
+    ids=["https", "ssh with port", "gitlab"],
+)
+def test_job_goes_to_a_runner_that_serves_the_host(
+    pantry: Pantry, adapter: str, settings: dict[str, Any], host: str
+) -> None:
+    """
+    Ensure of two shared runners only the one for the right host gets the job.
+    """
+    _, wrong = pantry.add_runner(None)
+    _, right = pantry.add_runner(None)
+    pantry.add_source(adapter=adapter, settings=settings)
+    for hosts in ({}, {"other.example.org": ["*"]}, {host: ["bar"]}):
+        wrong.register("git", "gitlab", hosts=hosts)
+        assert wrong.claim() is None
+    right.register("git", "gitlab", hosts={host: ["kitchen"]})
+    assert right.claim() is not None
+
+
 def test_folder_must_be_open_to_the_space(
     pantry: Pantry, runner: FakeRunner
 ) -> None:

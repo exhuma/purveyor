@@ -106,15 +106,21 @@ address gets a 422 of a different form.
 ```json
 {
   "adapters": ["git", "gitlab", "folder"],
+  "hosts": [{"name": "gitlab.example.org", "spaces": ["*"]}],
   "folders": [{"name": "team-files", "spaces": ["home"]}],
   "credentials": [{"name": "gitlab-ro", "spaces": ["platform"]}]
 }
 ```
 
-`folders` and `credentials` hold names and the spaces that may use them, never
-a path or a token. A space must exist before it is named here. The short name of
-a deleted space is never used again. `"spaces": ["*"]` offers something to every
-space the runner works for, also to those created later.
+`hosts`, `folders` and `credentials` hold names and the spaces that may use
+them, never a path or a token. A space must exist before it is named here. The
+short name of a deleted space is never used again. `"spaces": ["*"]` offers
+something to every space the runner works for, also to those created later.
+
+`hosts` are the servers the runner reads repositories from, in lower case. A
+port belongs to the name if the address of the source has one, as in
+`git.example.org:2222`. A runner that leaves `hosts` out gets jobs for every
+host; with an empty list it gets none.
 
 The answer has the `id` and `name` of the runner, and whether it is `shared`.
 
@@ -141,7 +147,7 @@ soon as there is one, or 204 after that time (25 seconds at most).
 }
 ```
 
-- A runner only gets jobs it has the adapter, folder and credential for.
+- A runner only gets jobs it has the adapter, host, folder and credential for.
 - `credential.kind` is `none`, `runner` with a `name`, or `inline` with a
   `token`. The runner keeps such a token in memory only and never logs it.
 - `limits` apply to all collections of the source together.

@@ -85,8 +85,10 @@ runner to its space:
 - **It decides who reads its sources.** The space can refuse shared runners, or
   a single source can name its runner.
 
-Teams without such needs keep using the shared runners. More runners also share
-the work: each job goes to the first suitable one that asks.
+Teams without such needs keep using the shared runners. If these reach different
+servers, each one announces its hosts and only gets the jobs for them. More
+runners also share the work: each job goes to the first suitable one that asks.
+A job that no runner fits stays in the queue.
 
 The built-in runner should be switched off here. It runs next to the server's
 own secrets and in the server's network.
@@ -104,8 +106,8 @@ they are.
 | Tokens out of the server | Put the token into the runner and choose it in the source | The files |
 
 A source names no runner unless somebody chooses one. That is why another runner
-can take over: it needs the same kinds of source, and folders and tokens of the
-same names.
+can take over: it needs the same kinds of source and the same hosts, and folders
+and tokens of the same names.
 
 **Handing over a space:** a fixed user is not the account you have after turning
 on sign-in. An admin appoints the new manager of each
