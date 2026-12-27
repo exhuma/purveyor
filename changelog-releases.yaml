@@ -2,6 +2,13 @@
 meta:
   version: "1.0"
 releases:
+  "0.2.0":
+    date: 2026-12-27
+    notes: |
+      The runner is here: a program that reads the sources.
+      Applications that start it need the extra `runner`.
+
+      The tables have changed: run `upgrade` after the update.
   "0.1.0":
     date: 2026-12-27
     notes: |
