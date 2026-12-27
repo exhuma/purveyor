@@ -6,6 +6,7 @@ here, because a table is only known once its module is loaded.
 """
 
 import purveyor.runners.models
+import purveyor.signin.models
 import purveyor.sources.models
 import purveyor.spaces.models
 import purveyor.sync.models  # noqa: F401

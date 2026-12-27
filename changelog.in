@@ -3,5 +3,6 @@
 # -*- release-file: changelog-releases.yaml -*-
 # -*- issue-url-template: https://github.com/exhuma/purveyor/issues/{id} -*-
 # version   ; type    ; subject                       ; issues ;i;h; detail
+unreleased  ; added   ; Sign in with an identity provider or as a fixed user, and create tokens for agents ; ; ; ;
 unreleased  ; added   ; Register git, GitLab and folder sources and have runners deliver their files ; ; ; ;
 unreleased  ; added   ; Manage spaces with members, invitations and linked roles ; ; ; ;

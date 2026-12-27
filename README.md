@@ -113,6 +113,13 @@ the person who added it leaves the space; delete it if they still have it.
 [From one person to a large company](docs/deployments.md) shows how much of all
 this a deployment needs, and how it grows.
 
+## Sign-in
+
+`purveyor.signin` signs people in with an identity provider (OpenID Connect)
+and gives them tokens for their agents. An application on one machine can do
+without, with a fixed user. [Sign-in](docs/sign-in.md) describes how to add it,
+how to connect a provider and what agents may do.
+
 ## What belongs here
 
 Only what every application with spaces needs. The library knows a single

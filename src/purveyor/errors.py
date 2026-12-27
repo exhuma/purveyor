@@ -9,6 +9,18 @@ class PurveyorError(Exception):
     """
 
 
+class UnauthorizedError(PurveyorError):
+    """
+    The request does not prove who sends it.
+    """
+
+
+class UnavailableError(PurveyorError):
+    """
+    Another server is needed for this and does not answer.
+    """
+
+
 class NotFoundError(PurveyorError):
     """
     The object does not exist, or the user must not know that it does.
@@ -18,6 +30,12 @@ class NotFoundError(PurveyorError):
 class ForbiddenError(PurveyorError):
     """
     The user can see the object but may not do this with it.
+    """
+
+
+class CrossSiteError(ForbiddenError):
+    """
+    The request may come from another website that the user has open.
     """
 
 

@@ -40,7 +40,7 @@ runner token.
 - **Sign-in:** without it, everybody who reaches the server is you. That is fine
   while the server, your browser and your agents are on one machine. If anything
   connects from elsewhere, use an identity provider, also when you are the only
-  user.
+  user. [Sign-in](sign-in.md) describes both.
 - **Folders** are offered to every space with `"spaces": ["*"]`. A new space can
   use them at once.
 - **Private repositories:** you enter the access token with the source. It is
@@ -130,9 +130,9 @@ space, who then removes the old user.
 The library makes no difference between the profiles. The application keeps the
 small ones simple:
 
-- **Offer a fixed user** for deployments without sign-in: the same `Principal`
-  for every request, with `is_admin=True`. It must be off by default. Say
-  clearly that such a server must not be reachable from other machines.
+- **Offer the fixed user** as a setting that is off by default
+  ([Sign-in](sign-in.md#the-fixed-user)). Say clearly that such a server must
+  not be reachable from other machines.
 - **Keep runners out of sight** while there is only the built-in one.
 - **Let admins appoint managers** (`SpaceService.appoint_manager`). Without it,
   nobody can take over the spaces of the fixed user.

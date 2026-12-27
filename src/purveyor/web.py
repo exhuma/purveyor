@@ -30,10 +30,13 @@ from purveyor.cipher import Cipher, UnreadableSecretError
 from purveyor.clock import Clock, utc_now
 from purveyor.errors import (
     ConflictError,
+    CrossSiteError,
     ForbiddenError,
     InvalidError,
     NotFoundError,
     PurveyorError,
+    UnauthorizedError,
+    UnavailableError,
 )
 from purveyor.runners.models import Runner
 from purveyor.runners.service import Capabilities, authenticate
@@ -61,12 +64,6 @@ _MAX_CAPABILITIES_BYTES = 64 * 1024
 _MAX_WAIT_SECONDS = 25
 
 
-class UnauthorizedError(PurveyorError):
-    """
-    The request has no valid runner token.
-    """
-
-
 class UnsupportedVersionError(PurveyorError):
     """
     The runner and the server speak different versions.
@@ -75,6 +72,7 @@ class UnsupportedVersionError(PurveyorError):
 
 _STATUS: tuple[tuple[type[PurveyorError], int, str], ...] = (
     (UnauthorizedError, 401, "unauthorized"),
+    (CrossSiteError, 403, "cross_site"),
     (ForbiddenError, 403, "forbidden"),
     (NotFoundError, 404, "not_found"),
     (UnsupportedVersionError, 406, "unsupported_version"),
@@ -82,6 +80,7 @@ _STATUS: tuple[tuple[type[PurveyorError], int, str], ...] = (
     (ConflictError, 409, "conflict"),
     (TooLargeError, 413, "too_large"),
     (InvalidError, 422, "invalid"),
+    (UnavailableError, 503, "unavailable"),
 )
 
 

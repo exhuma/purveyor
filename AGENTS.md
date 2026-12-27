@@ -15,7 +15,11 @@ Read `README.md` for the purpose, the use and the commands.
 - The tests use a made-up application, never one of the real ones.
 - Every query has to work on SQLite and PostgreSQL.
 - Services never commit. A change that is refused leaves nothing behind in the
-  open transaction.
+  open transaction. The exception is `purveyor.signin`: its sessions and started
+  sign-ins have transactions of their own.
+- Never keep a transaction open while waiting for another server. SQLite has
+  only one writer at a time.
+- Never write a token, code or cookie to a log or an error message.
 - Texts from people go through `purveyor.texts`: PostgreSQL refuses some that
   SQLite takes.
 - Whoever may not see a space gets the same answer as for a missing one.
