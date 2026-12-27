@@ -7,9 +7,15 @@ Read `README.md` for the purpose, the use and the commands.
 
 ## Rules
 
+- Stay within "Scope" in `README.md`. Only what a space, a source or a runner
+  needs to work belongs here. That several applications need something is not
+  enough. When in doubt, leave it out and ask.
 - Nothing in here knows about architecture decisions, instruction kits or any
-  other content. If only one application needs it, it belongs there. When in
-  doubt, leave it out.
+  other content.
+- Nothing in here signs anybody in: no cookies, sessions, login pages, identity
+  providers or tokens for people and agents. The application hands over a
+  `Principal`. Runner tokens are the exception, since runners belong here.
+- No web routes except those for runners.
 - `manage` is the only permission the library knows. Applications name theirs
   in `SpacePolicy`.
 - The tests use a made-up application, never one of the real ones.
