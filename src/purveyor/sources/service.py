@@ -22,9 +22,12 @@ from purveyor.sources.settings import SourceSettings, parse_settings
 from purveyor.spaces.models import Space
 from purveyor.spaces.service import SpaceService
 from purveyor.sync.queue import cancel, request_sync
-from purveyor.texts import checked_name
+from purveyor.texts import checked_name, checked_text
 
 MIN_INTERVAL = timedelta(minutes=1)
+MAX_INTERVAL = timedelta(days=30)
+#: How many sources a space can have.
+MAX_SOURCES = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +43,9 @@ class RunnerCredential:
 class StoredCredential:
     """
     An access token that is stored encrypted and sent along with the job.
+
+    Every manager of the space can get it by adding a runner. A token that
+    other managers must not know belongs to a runner instead.
     """
 
     token: str
@@ -99,9 +105,13 @@ class SourceService:
         """
         space = self._spaces.managed(user, slug)
         parsed = parse_settings(adapter, settings)
-        last = self._session.scalar(
-            select(func.max(Source.position)).where(Source.space_id == space.id)
-        )
+        count, last = self._session.execute(
+            select(func.count(), func.max(Source.position)).where(
+                Source.space_id == space.id
+            )
+        ).one()
+        if count >= MAX_SOURCES:
+            raise InvalidError(f"a space has {MAX_SOURCES} sources at most")
         source = Source(
             space_id=space.id,
             name=checked_name(name),
@@ -134,24 +144,30 @@ class SourceService:
         Change a source and queue a sync.
 
         ``None`` as *credential* keeps the present one. That is refused for a
-        stored token when the host changes: whoever changes the address could
-        otherwise have the token sent to a server of their own.
+        stored token when the host changes, so that a token never goes to a
+        server it was not entered for.
         """
         space = self._spaces.managed(user, slug)
         source = self._get(space, source_id)
         old = parse_settings(source.adapter, source.settings)
         new = parse_settings(source.adapter, settings)
-        if credential is not None:
-            self._set_credential(source, new, credential)
-        elif (
-            source.credential_kind == CredentialKind.STORED
+        if (
+            credential is None
+            and source.credential_kind == CredentialKind.STORED
             and old.host() != new.host()
         ):
             raise InvalidError("enter the access token for the new address")
-        source.name = checked_name(name)
+        name = checked_name(name)
+        runner_id = self._checked_runner(space, runner_id)
+        seconds = _checked_interval(interval)
+        if credential is not None:
+            self._set_credential(source, new, credential)
+        # Nothing is refused from here on.
+        source.name = name
         source.settings = new.model_dump(mode="json")
-        source.runner_id = self._checked_runner(space, runner_id)
-        source.interval_seconds = _checked_interval(interval)
+        source.runner_id = runner_id
+        source.interval_seconds = seconds
+        source.next_sync_at = self._clock() + interval
         self._session.flush()
         # A running job still works with the old settings.
         cancel(self._session, source.id, self._clock())
@@ -208,7 +224,11 @@ class SourceService:
     ) -> uuid.UUID | None:
         if runner_id is None:
             return None
-        runner = self._session.get(Runner, runner_id)
+        runner = self._session.scalar(
+            select(Runner)
+            .where(Runner.id == runner_id)
+            .with_for_update(read=True, key_share=True)
+        )
         if runner is None or not may_serve(runner, space):
             raise InvalidError("the space can't use this runner")
         return runner.id
@@ -220,8 +240,10 @@ class SourceService:
             raise InvalidError("this kind of source needs no access token")
         match credential:
             case RunnerCredential(name):
+                source.credential = checked_text(
+                    name, "token name", longest=200, empty=False
+                )
                 source.credential_kind = CredentialKind.RUNNER
-                source.credential = name
             case StoredCredential(token):
                 source.credential_kind = CredentialKind.STORED
                 source.credential = self._cipher.encrypt(token)
@@ -231,6 +253,6 @@ class SourceService:
 
 
 def _checked_interval(interval: timedelta) -> int:
-    if interval < MIN_INTERVAL:
-        raise InvalidError("a source can be read once a minute at most")
+    if not MIN_INTERVAL <= interval <= MAX_INTERVAL:
+        raise InvalidError("the interval is between a minute and 30 days")
     return int(interval.total_seconds())

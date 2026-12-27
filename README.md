@@ -76,7 +76,7 @@ A runner belongs to one space, or it is shared by all spaces that accept shared
 runners.
 
 The application includes the routes for runners and says which files it wants.
-`on_synced` is called when a source has new content, and returns the problems
+`on_synced` is called after every successful sync, and returns the problems
 the application found in it. In this example, `app` is your FastAPI application:
 
 ```python
@@ -102,6 +102,11 @@ api = RunnerApi(
 app.include_router(runner_router(api), prefix="/api/runner")
 add_error_handler(app)
 ```
+
+A stored access token is sent to the runner that gets the job, so every manager
+of a space can find it out by adding a runner. A token that other managers must
+not know belongs into the configuration of a runner. A runner keeps working when
+the person who added it leaves the space; delete it if they still have it.
 
 `SourceService` and `RunnerService` manage sources and runners for the user.
 [The runner interface](docs/runner-interface.md) describes what runners send.

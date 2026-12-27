@@ -50,7 +50,9 @@ class Pantry:
                     cipher=self.cipher,
                     include=("**/*.txt",),
                     on_synced=self._on_synced,
-                    limits=Limits(file_bytes=100, files=5, total_bytes=300),
+                    limits=Limits(
+                        file_bytes=100, collections=3, files=5, total_bytes=300
+                    ),
                     clock=clock,
                 )
             )

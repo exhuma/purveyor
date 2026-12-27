@@ -9,11 +9,16 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine
 
-from purveyor.errors import ForbiddenError, InvalidError, NotFoundError
+from purveyor.errors import (
+    ConflictError,
+    ForbiddenError,
+    InvalidError,
+    NotFoundError,
+)
 from purveyor.sources.models import Source
 from purveyor.sources.service import StoredCredential
 from tests.conftest import FakeClock, person
-from tests.pantry import ANN, GIT, Pantry
+from tests.pantry import ANN, GIT, ROOT, Pantry
 
 BEN = person("ben")
 
@@ -148,3 +153,67 @@ def test_order_of_sources(pantry: Pantry) -> None:
         sources.reorder(ANN, "kitchen", [second.id, first.id])
         ids = [source.id for source in sources.list(ANN, "kitchen")]
         assert ids == [second.id, first.id]
+
+
+def test_refused_change_leaves_nothing_behind(pantry: Pantry) -> None:
+    """
+    Ensure a refused change of a source stores no part of it.
+    """
+    source = pantry.add_source(credential=StoredCredential("s3cret"))
+    with pantry.sessions.begin() as session:
+        with pytest.raises(InvalidError):
+            pantry.services(session)[0].update(
+                ANN,
+                "kitchen",
+                source.id,
+                name="",
+                settings={"url": "https://new.example.org/a.git"},
+                credential=StoredCredential("new"),
+                runner_id=None,
+                interval=timedelta(minutes=5),
+            )
+    with pantry.sessions() as session:
+        stored = session.get_one(Source, source.id)
+        assert pantry.cipher.decrypt(stored.credential) == "s3cret"
+        assert stored.settings["url"] == GIT["url"]
+
+
+@pytest.mark.parametrize("interval", [timedelta(0), timedelta(days=9000)])
+def test_interval_has_limits(pantry: Pantry, interval: timedelta) -> None:
+    """
+    Ensure an interval that would disturb the queue is refused.
+    """
+    with pytest.raises(InvalidError):
+        pantry.add_source(interval=interval)
+
+
+def test_runner_in_use_cannot_be_deleted(pantry: Pantry) -> None:
+    """
+    Ensure a source never loses its runner, which would let in all others.
+    """
+    own, _ = pantry.add_runner()
+    shared, _ = pantry.add_runner(None)
+    pantry.add_source(runner_id=own.id)
+    pantry.add_source(runner_id=shared.id)
+    with pantry.sessions.begin() as session:
+        runners = pantry.services(session)[1]
+        with pytest.raises(ConflictError):
+            runners.delete(ANN, "kitchen", own.id)
+        with pytest.raises(ConflictError):
+            runners.delete_shared(ROOT, shared.id)
+
+
+def test_number_of_sources_and_runners_is_limited(
+    pantry: Pantry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Ensure one space can't keep the queue busy with countless sources.
+    """
+    monkeypatch.setattr("purveyor.sources.service.MAX_SOURCES", 1)
+    monkeypatch.setattr("purveyor.runners.service.MAX_RUNNERS", 1)
+    pantry.add_source()
+    pantry.add_runner()
+    with pytest.raises(InvalidError):
+        pantry.add_source()
+    with pytest.raises(InvalidError):
+        pantry.add_runner()

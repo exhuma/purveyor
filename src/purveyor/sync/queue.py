@@ -7,13 +7,14 @@ are due are queued and the ones of lost runners are given up.
 
 import uuid
 from datetime import datetime, timedelta
+from typing import Any
 
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import ColumnElement, Row, and_, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from purveyor.runners.models import Runner
-from purveyor.runners.service import Capabilities, capabilities, may_serve
+from purveyor.runners.service import Capabilities, capabilities
 from purveyor.sources.models import CredentialKind, Source
 from purveyor.spaces.models import Space
 from purveyor.sync.models import Collection, Job, JobState
@@ -24,6 +25,8 @@ LEASE = timedelta(seconds=120)
 MAX_ATTEMPTS = 3
 #: How many finished jobs of a source are kept to look at.
 KEEP_JOBS = 20
+#: How many due sources one request queues. The next one takes the rest.
+_DUE_AT_ONCE = 100
 
 _ACTIVE = (JobState.QUEUED, JobState.RUNNING)
 
@@ -105,28 +108,55 @@ def claim(
     _queue_due(session, now)
     _give_up_lost(session, now)
     able = capabilities(runner)
-    lost = and_(Job.state == JobState.RUNNING, Job.lease_until <= now)
+    # Only a few columns: there can be many jobs that need another runner.
     waiting = session.execute(
-        select(Job, Source, Space)
+        select(
+            Job.id,
+            Job.attempt,
+            Source.adapter,
+            Source.settings,
+            Source.credential_kind,
+            Source.credential,
+            Space.slug,
+        )
         .join(Source, Source.id == Job.source_id)
         .join(Space, Space.id == Source.space_id)
-        .where(or_(Job.state == JobState.QUEUED, lost))
+        .where(
+            _free(now),
+            Space.accepts_shared_runners
+            if runner.shared
+            else Space.id == runner.space_id,
+            Source.adapter.in_(able.adapters),
+            or_(Source.runner_id.is_(None), Source.runner_id == runner.id),
+        )
         .order_by(Job.created_at, Job.id)
     ).all()
-    for job, source, space in waiting:
-        if _can_do(runner, able, source, space) and _take(
-            session, job, runner, now
-        ):
-            return job, source, space
+    for row in waiting:
+        if not _has_access(able, row):
+            continue
+        job = _take(session, row.id, row.attempt, runner, now)
+        if job is not None:
+            source = session.get_one(Source, job.source_id)
+            return job, source, session.get_one(Space, source.space_id)
     return None
 
 
+def _free(now: datetime) -> ColumnElement[bool]:
+    """
+    Select jobs that are waiting or whose runner has vanished.
+    """
+    return or_(
+        Job.state == JobState.QUEUED,
+        and_(Job.state == JobState.RUNNING, Job.lease_until <= now),
+    )
+
+
 def _queue_due(session: Session, now: datetime) -> None:
-    # In a fixed order, so that two runners can't wait for each other.
     due = session.scalars(
         select(Source)
         .where(Source.next_sync_at <= now)
-        .order_by(Source.id)
+        .order_by(Source.next_sync_at, Source.id)
+        .limit(_DUE_AT_ONCE)
         .with_for_update(skip_locked=True)
     )
     for source in due.all():
@@ -149,35 +179,34 @@ def _give_up_lost(session: Session, now: datetime) -> None:
         fail(session, job, "runner_lost", message, now)
 
 
-def _can_do(
-    runner: Runner, able: Capabilities, source: Source, space: Space
-) -> bool:
-    if not may_serve(runner, space) or source.adapter not in able.adapters:
-        return False
-    if source.runner_id not in {None, runner.id}:
-        return False
-    if source.credential_kind == CredentialKind.RUNNER:
-        if not able.has_credential(source.credential, space.slug):
+def _has_access(able: Capabilities, row: Row[*tuple[Any, ...]]) -> bool:
+    """
+    Return whether the runner has the token and the folder for a job.
+    """
+    if row.credential_kind == CredentialKind.RUNNER:
+        if not able.has_credential(row.credential, row.slug):
             return False
-    if source.adapter == "folder":
-        return able.has_folder(source.settings["folder"], space.slug)
+    if row.adapter == "folder":
+        return able.has_folder(row.settings["folder"], row.slug)
     return True
 
 
-def _take(session: Session, job: Job, runner: Runner, now: datetime) -> bool:
+def _take(
+    session: Session,
+    job_id: uuid.UUID,
+    attempt: int,
+    runner: Runner,
+    now: datetime,
+) -> Job | None:
     """
-    Take the job, unless another runner was faster.
+    Take the job, unless another runner was faster or it is in use again.
     """
     take = (
         update(Job)
-        .where(
-            Job.id == job.id,
-            Job.attempt == job.attempt,
-            Job.state == job.state,
-        )
+        .where(Job.id == job_id, Job.attempt == attempt, _free(now))
         .values(
             state=JobState.RUNNING,
-            attempt=job.attempt + 1,
+            attempt=attempt + 1,
             runner_id=runner.id,
             lease_until=now + LEASE,
         )
@@ -188,9 +217,9 @@ def _take(session: Session, job: Job, runner: Runner, now: datetime) -> bool:
             taken = session.scalar(take) is not None
     except IntegrityError:
         # Another job of this source is running.
-        return False
-    if taken:
-        # What an earlier attempt delivered is of no use any more.
-        session.execute(delete(Collection).where(Collection.job_id == job.id))
-        session.refresh(job)
-    return taken
+        return None
+    if not taken:
+        return None
+    # What an earlier attempt delivered is of no use any more.
+    session.execute(delete(Collection).where(Collection.job_id == job_id))
+    return session.get_one(Job, job_id, populate_existing=True)

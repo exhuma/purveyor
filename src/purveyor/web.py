@@ -45,6 +45,7 @@ from purveyor.sync.delivery import (
     Limits,
     ListedFile,
     OnSynced,
+    OtherRevisionError,
     Problem,
     TooLargeError,
 )
@@ -55,6 +56,8 @@ VERSION = "1.0"
 
 #: Enough for a listing of 5000 files with long paths and addresses.
 _MAX_JSON_BYTES = 8 * 1024 * 1024
+#: Loaded with every request of the runner, so it has to stay small.
+_MAX_CAPABILITIES_BYTES = 64 * 1024
 _MAX_WAIT_SECONDS = 25
 
 
@@ -75,6 +78,7 @@ _STATUS: tuple[tuple[type[PurveyorError], int, str], ...] = (
     (ForbiddenError, 403, "forbidden"),
     (NotFoundError, 404, "not_found"),
     (UnsupportedVersionError, 406, "unsupported_version"),
+    (OtherRevisionError, 409, "other_revision"),
     (ConflictError, 409, "conflict"),
     (TooLargeError, 413, "too_large"),
     (InvalidError, 422, "invalid"),
@@ -107,6 +111,10 @@ def _without_nul(text: str) -> str:
 type _Text = Annotated[
     str, StringConstraints(max_length=2000), AfterValidator(_without_nul)
 ]
+#: Applications show it as a link, so it must not be a script.
+type _WebAddress = Annotated[
+    str, StringConstraints(max_length=2000, pattern=r"^(https?://[!-~]+)?$")
+]
 type _Token = Annotated[str, StringConstraints(pattern=r"^[\x21-\x7e]{1,200}$")]
 
 
@@ -114,7 +122,7 @@ class _File(BaseModel):
     path: str
     version: _Token
     size: Annotated[int, Field(ge=0)]
-    url: _Text = ""
+    url: _WebAddress = ""
     author: _Text = ""
 
 
@@ -213,16 +221,18 @@ class _Routes:
             ),
         )
 
-    async def _body[M: BaseModel](self, request: Request, model: type[M]) -> M:
+    async def _body[M: BaseModel](
+        self, request: Request, model: type[M], limit: int = _MAX_JSON_BYTES
+    ) -> M:
         # Checked first, so that strangers can't make the server read much.
         await self._run(request, lambda _session, _runner: None)
-        return _parse(model, await _read(request, _MAX_JSON_BYTES))
+        return _parse(model, await _read(request, limit))
 
     async def register(self, request: Request) -> Response:
         """
         Note what the runner can do.
         """
-        able = await self._body(request, Capabilities)
+        able = await self._body(request, Capabilities, _MAX_CAPABILITIES_BYTES)
 
         def action(_session: Session, runner: Runner) -> dict[str, Any]:
             runner.capabilities = able.model_dump(mode="json")
@@ -401,6 +411,7 @@ def _job(
         "exclude": list(api.exclude),
         "limits": {
             "file_bytes": api.limits.file_bytes,
+            "collections": api.limits.collections,
             "files": api.limits.files,
             "total_bytes": api.limits.total_bytes,
         },

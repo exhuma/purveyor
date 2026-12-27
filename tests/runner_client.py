@@ -21,6 +21,7 @@ class FakeRunner:
         Use *token* for all requests.
         """
         self._http = http
+        self.token = token
         self.headers = {"Authorization": f"Bearer {token}", "Accept": ACCEPT}
 
     def put(self, path: str, **options: Any) -> Response:

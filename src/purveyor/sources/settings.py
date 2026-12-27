@@ -129,7 +129,7 @@ class FolderSettings(_Settings):
 
     takes_credential = False
 
-    folder: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    folder: Annotated[str, StringConstraints(pattern=r"^[^\x00-\x1f]{1,200}$")]
 
 
 type SourceSettings = GitSettings | GitLabSettings | FolderSettings

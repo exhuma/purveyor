@@ -23,13 +23,14 @@ A runner sends its token only over HTTPS, or to the same machine.
 New optional fields raise the minor version, and both sides ignore fields they
 do not know. Any other change raises the major version.
 
-Errors look like `{"code": "conflict", "message": "…"}`:
+Errors look like `{"code": "conflict", "message": "…"}`. Only a malformed
+address gets a 422 of a different form.
 
 | Status | Meaning for the runner |
 | --- | --- |
 | 401 | The token is unknown or was withdrawn |
 | 406 | The server speaks another version |
-| 409 | The job belongs to someone else by now: drop it |
+| 409 | `conflict`: the job is no longer yours, drop it. `other_revision`: see step 4 |
 | 413 | Larger than allowed: end the job as failed |
 | 422 | The request breaks a rule: end the job as failed |
 | 5xx | Try again later, waiting longer each time |
@@ -47,8 +48,10 @@ Errors look like `{"code": "conflict", "message": "…"}`:
 ```
 
 `folders` and `credentials` hold names and the spaces that may use them, never
-a path or a token. The answer has the `id` and `name` of the runner, and
-whether it is `shared`.
+a path or a token. A space must exist before it is named here. The short name of
+a deleted space is never used again.
+
+The answer has the `id` and `name` of the runner, and whether it is `shared`.
 
 ## 2. Ask for a job
 
@@ -67,7 +70,8 @@ soon as there is one, or 204 after that time (25 seconds at most).
   "credential": {"kind": "runner", "name": "gitlab-ro"},
   "include": ["**/*.md"],
   "exclude": [],
-  "limits": {"file_bytes": 1048576, "files": 5000, "total_bytes": 104857600},
+  "limits": {"file_bytes": 1048576, "collections": 500, "files": 10000,
+             "total_bytes": 209715200},
   "known": {"repository": "9f3c…"}
 }
 ```
@@ -75,6 +79,7 @@ soon as there is one, or 204 after that time (25 seconds at most).
 - A runner only gets jobs it has the adapter, folder and credential for.
 - `credential.kind` is `none`, `runner` with a `name`, or `inline` with a
   `token`. The runner keeps such a token in memory only and never logs it.
+- `limits` apply to all collections of the source together.
 - `ref` can be `null`, which means the default branch.
 - The runner checks its own configuration as well: it refuses a folder, a
   credential or a host that this space may not use, whatever the server says.
@@ -112,7 +117,9 @@ The answer names the files to send: `{"wanted": ["docs/a.md"]}`.
 - All files must belong to the one `revision`. A runner that can't list a
   collection completely leaves it out and reports a problem.
 - If `known` has the present revision for this key, the runner may send
-  `{"unchanged": true, "revision": "9f3c…"}` instead.
+  `{"unchanged": true, "revision": "9f3c…"}` instead. The answer
+  `other_revision` means that it has to list the files after all.
+- `url` is empty or starts with `https://` or `http://`.
 
 Paths are relative, have `/` between their parts and are in Unicode normal form
 C. `..`, backslashes and control characters are refused, and so are two paths

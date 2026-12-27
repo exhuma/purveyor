@@ -2,7 +2,8 @@
 Runners fetch jobs and deliver files through the HTTP interface.
 """
 
-from concurrent.futures import ThreadPoolExecutor
+import uuid
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import timedelta
 from typing import Any
 
@@ -10,11 +11,15 @@ import pytest
 from sqlalchemy import Engine, func, select
 
 from purveyor.cipher import Cipher
+from purveyor.errors import ConflictError
+from purveyor.runners.service import authenticate
 from purveyor.sources.models import Source
 from purveyor.sources.service import RunnerCredential, StoredCredential
+from purveyor.spaces import SpaceService
 from purveyor.sync import queue
+from purveyor.sync.delivery import Delivery, Limits
 from purveyor.sync.models import Blob, Collection, Job
-from tests.conftest import FakeClock
+from tests.conftest import PANTRY, FakeClock
 from tests.pantry import ANN, GIT, Pantry
 from tests.runner_client import FakeRunner
 
@@ -444,6 +449,210 @@ def test_stored_token(pantry: Pantry, runner: FakeRunner) -> None:
     assert job["credential"] == {"kind": "inline", "token": "s3cret"}
 
 
+def test_deleted_space_hands_nothing_on(pantry: Pantry) -> None:
+    """
+    Ensure nobody gets at a runner's folder by reusing a space's short name.
+    """
+    _, shared = pantry.add_runner(None)
+    shared.register("folder", folders={"shelf": ["kitchen"]})
+    with pantry.sessions.begin() as session:
+        SpaceService(session, PANTRY).delete(ANN, "kitchen")
+    with pytest.raises(ConflictError):
+        pantry.add_space("kitchen")
+
+
+def test_new_interval_counts_from_now(
+    pantry: Pantry, runner: FakeRunner, clock: FakeClock
+) -> None:
+    """
+    Ensure a shorter interval doesn't wait for the date of the old one.
+    """
+    source = pantry.add_source(interval=timedelta(days=30))
+    with pantry.sessions.begin() as session:
+        pantry.services(session)[0].update(
+            ANN,
+            "kitchen",
+            source.id,
+            name="Recipes",
+            settings=GIT,
+            credential=None,
+            runner_id=None,
+            interval=timedelta(minutes=5),
+        )
+    runner.finish(_claimed(runner))
+    clock.advance(timedelta(minutes=5))
+    assert runner.claim() is not None
+
+
+def test_limits_count_for_the_whole_job(
+    pantry: Pantry, runner: FakeRunner
+) -> None:
+    """
+    Ensure a runner can't get around the limits with many collections.
+    """
+    pantry.add_source()
+    job = _claimed(runner)
+    big = {f"{n}.txt": b"x" * 100 for n in range(2)}
+    assert runner.list_files(job, big, key="a").status_code == 200
+    assert runner.list_files(job, big, key="a").status_code == 200
+    assert runner.list_files(job, big, key="b").status_code == 413
+    many = {f"{n}.txt": b"" for n in range(4)}
+    assert runner.list_files(job, many, key="b").status_code == 413
+    assert runner.list_files(job, {}, key="b").status_code == 200
+    assert runner.list_files(job, {}, key="c").status_code == 200
+    assert runner.list_files(job, {}, key="d").status_code == 413
+
+
+def test_huge_capabilities_are_refused(runner: FakeRunner) -> None:
+    """
+    Ensure a runner can't make each of its requests expensive.
+    """
+    folders = {f"folder-{n}": ["kitchen"] for n in range(5000)}
+    assert runner.register("folder", folders=folders).status_code == 413
+
+
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "https://a b", "//x"])
+def test_only_web_addresses_as_links(
+    pantry: Pantry, runner: FakeRunner, url: str
+) -> None:
+    """
+    Ensure a runner can't deliver a link that runs a script.
+    """
+    pantry.add_source()
+    job = _claimed(runner)
+    file = {"path": "a.txt", "version": "1", "size": 0, "url": url}
+    answer = runner.put(
+        f"/jobs/{job['id']}/collections/repo?attempt=1",
+        json={"name": "r", "revision": "1", "files": [file]},
+    )
+    assert answer.status_code == 422
+
+
+def test_job_renewed_at_the_last_moment_is_kept(
+    pantry: Pantry, runner: FakeRunner, clock: FakeClock
+) -> None:
+    """
+    Ensure a runner that renews its job just in time doesn't lose it.
+    """
+    pantry.add_source(interval=timedelta(days=1))
+    job = _claimed(runner)
+    _, other = pantry.add_runner()
+    clock.advance(queue.LEASE)
+    with (
+        ThreadPoolExecutor(1) as pool,
+        pantry.sessions.begin() as session,
+    ):
+        row = authenticate(session, runner.token, clock)
+        Delivery(session, row, Limits(), clock).renew(uuid.UUID(job["id"]), 1)
+        session.flush()
+        waiting = pool.submit(other.claim)
+        wait([waiting], timeout=0.5)
+        session.commit()
+        assert waiting.result(timeout=10) is None
+
+
+def test_source_becomes_due_while_files_are_listed(
+    pantry: Pantry, runner: FakeRunner, clock: FakeClock
+) -> None:
+    """
+    Ensure the queue and a delivery of the same source don't block forever.
+    """
+    pantry.add_source(interval=timedelta(minutes=1))
+    job = _claimed(runner)
+    clock.advance(timedelta(minutes=1))
+    _, other = pantry.add_runner()
+    with (
+        ThreadPoolExecutor(1) as pool,
+        pantry.sessions.begin() as session,
+    ):
+        row = authenticate(session, runner.token, clock)
+        delivery = Delivery(session, row, Limits(), clock)
+        delivery.renew(uuid.UUID(job["id"]), 1)
+        waiting = pool.submit(other.claim)
+        wait([waiting], timeout=0.5)
+        delivery.list_files(
+            uuid.UUID(job["id"]),
+            1,
+            key="repo",
+            name="r",
+            revision="1",
+            files=[],
+        )
+        session.commit()
+        assert waiting.result(timeout=10) is None
+
+
+def test_source_is_removed_while_files_are_listed(
+    pantry: Pantry, runner: FakeRunner, clock: FakeClock
+) -> None:
+    """
+    Ensure removing a source works while a runner delivers to it.
+    """
+    source = pantry.add_source()
+    job = _claimed(runner)
+
+    def remove() -> None:
+        with pantry.sessions.begin() as session:
+            pantry.services(session)[0].remove(ANN, "kitchen", source.id)
+
+    with (
+        ThreadPoolExecutor(1) as pool,
+        pantry.sessions.begin() as session,
+    ):
+        row = authenticate(session, runner.token, clock)
+        delivery = Delivery(session, row, Limits(), clock)
+        delivery.renew(uuid.UUID(job["id"]), 1)
+        session.flush()
+        removing = pool.submit(remove)
+        wait([removing], timeout=0.5)
+        delivery.list_files(
+            uuid.UUID(job["id"]),
+            1,
+            key="repo",
+            name="r",
+            revision="1",
+            files=[],
+        )
+        session.commit()
+        removing.result(timeout=10)
+    assert runner.finish(job).status_code == 409
+
+
+def test_shared_content_is_dropped_and_delivered_at_once(
+    pantry: Pantry, runner: FakeRunner, clock: FakeClock
+) -> None:
+    """
+    Ensure two sources can lose and gain the same content at the same time.
+    """
+    old = _synced(pantry, runner)
+    new = pantry.add_source()
+    _, other = pantry.add_runner()
+    gaining = _claimed(other)
+    other.list_files(gaining, SOUP)
+    pantry.sync_now(old)
+    losing = _claimed(runner)
+    with (
+        ThreadPoolExecutor(1) as pool,
+        pantry.sessions.begin() as session,
+    ):
+        row = authenticate(session, other.token, clock)
+        for path, content in SOUP.items():
+            Delivery(session, row, Limits(), clock).store(
+                uuid.UUID(gaining["id"]),
+                1,
+                key="repo",
+                path=path,
+                content=content,
+            )
+        ended = pool.submit(runner.finish, losing)
+        wait([ended], timeout=0.5)
+        session.commit()
+        assert ended.result(timeout=10).status_code == 204
+    assert other.finish(gaining).status_code == 204
+    assert pantry.recipes(old) == {}
+    assert pantry.recipes(new) == SOUP
+
+
 def test_unreadable_token_blocks_no_other_job(
     pantry: Pantry, runner: FakeRunner
 ) -> None:
@@ -494,6 +703,7 @@ def test_bad_listings_are_refused(
     [
         ("soup.txt", b"wate", 422),
         ("other.txt", b"water", 422),
+        ("a%00", b"water", 422),
         ("soup.txt", b"x" * 101, 413),
     ],
 )

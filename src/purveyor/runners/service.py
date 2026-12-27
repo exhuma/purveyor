@@ -7,17 +7,26 @@ from collections.abc import Sequence
 from datetime import timedelta
 
 from pydantic import BaseModel
-from sqlalchemy import delete, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
 from purveyor.clock import Clock, utc_now
-from purveyor.errors import ForbiddenError, NotFoundError
+from purveyor.errors import (
+    ConflictError,
+    ForbiddenError,
+    InvalidError,
+    NotFoundError,
+)
 from purveyor.identity import Principal
 from purveyor.runners.models import Runner
+from purveyor.sources.models import Source
 from purveyor.spaces.models import Space
 from purveyor.spaces.service import SpaceService
 from purveyor.texts import checked_name
 from purveyor.tokens import hash_token, new_token
+
+#: How many runners a space can have.
+MAX_RUNNERS = 20
 
 #: How exact ``last_seen_at`` is. Saves a write for every single request.
 _SEEN_STEP = timedelta(seconds=30)
@@ -81,6 +90,13 @@ class RunnerService:
         The token can't be read again later.
         """
         space = self._spaces.managed(user, slug)
+        count = self._session.scalar(
+            select(func.count())
+            .select_from(Runner)
+            .where(Runner.space_id == space.id)
+        )
+        if (count or 0) >= MAX_RUNNERS:
+            raise InvalidError(f"a space has {MAX_RUNNERS} runners at most")
         return self._create(space.id, name)
 
     def create_shared(
@@ -119,24 +135,38 @@ class RunnerService:
     def delete(self, user: Principal, slug: str, runner_id: uuid.UUID) -> None:
         """
         Delete a runner of a space. Its token stops working at once.
+
+        Raise ConflictError while a source names this runner.
         """
         space = self._spaces.managed(user, slug)
-        self._session.execute(
-            delete(Runner).where(
-                Runner.space_id == space.id, Runner.id == runner_id
-            )
-        )
+        self._delete(Runner.space_id == space.id, runner_id)
 
     def delete_shared(self, admin: Principal, runner_id: uuid.UUID) -> None:
         """
         Delete a shared runner.
+
+        Raise ConflictError while a source names this runner.
         """
         _require_admin(admin)
-        self._session.execute(
-            delete(Runner).where(
-                Runner.space_id.is_(None), Runner.id == runner_id
-            )
+        self._delete(Runner.space_id.is_(None), runner_id)
+
+    def _delete(self, which: ColumnElement[bool], runner_id: uuid.UUID) -> None:
+        runner = self._session.scalar(
+            select(Runner)
+            .where(which, Runner.id == runner_id)
+            .with_for_update()
         )
+        if runner is None:
+            return
+        # Without its runner, any other one could read such a source and get
+        # the access token.
+        used = select(Source.id).where(Source.runner_id == runner.id).limit(1)
+        if self._session.scalar(used) is not None:
+            raise ConflictError(
+                "a source uses this runner; choose another one there first"
+            )
+        self._session.delete(runner)
+        self._session.flush()
 
     def _create(
         self, space_id: uuid.UUID | None, name: str
@@ -162,7 +192,9 @@ def authenticate(
     Raise NotFoundError for an unknown token.
     """
     runner = session.scalar(
-        select(Runner).where(Runner.token_hash == hash_token(token))
+        select(Runner)
+        .where(Runner.token_hash == hash_token(token))
+        .with_for_update(read=True, key_share=True)
     )
     if runner is None:
         raise NotFoundError("this runner token is not valid")

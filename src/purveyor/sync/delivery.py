@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import delete, exists, select
+from sqlalchemy import delete, exists, func, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -27,6 +27,12 @@ _MAX_PROBLEMS = 100
 _MAX_MESSAGE = 1000
 
 
+class OtherRevisionError(ConflictError):
+    """
+    A runner calls a collection unchanged that the server has differently.
+    """
+
+
 class TooLargeError(InvalidError):
     """
     A runner delivers more than the operator allows.
@@ -36,12 +42,13 @@ class TooLargeError(InvalidError):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Limits:
     """
-    How much one repository or folder may deliver.
+    How much one source may deliver, all its collections together.
     """
 
     file_bytes: int = 1024 * 1024
-    files: int = 5000
-    total_bytes: int = 100 * 1024 * 1024
+    collections: int = 500
+    files: int = 10_000
+    total_bytes: int = 200 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -70,9 +77,9 @@ class Problem:
     subject: str = ""
 
 
-#: Called in the same transaction when a source has new content. The
-#: application returns the problems it finds in the files. If it raises, the
-#: content stays as it was.
+#: Called in the same transaction after every successful sync, even if no file
+#: has changed. The application returns the problems it finds in the files. If
+#: it raises, the content stays as it was.
 type OnSynced = Callable[[Session, Source], Iterable[Problem]]
 
 
@@ -122,6 +129,7 @@ class Delivery:
         """
         job = self._running(job_id, attempt)
         self._check_listing(files)
+        self._check_total(job, key, files)
         present = self._present(job.source_id, key)
         known = {} if present is None else self._known(present)
         self._session.execute(
@@ -171,7 +179,9 @@ class Delivery:
             or present.revision != revision
             or present.fingerprint != job.fingerprint
         ):
-            raise ConflictError("the server has another revision; list it")
+            raise OtherRevisionError(
+                "the server has another revision; list the files"
+            )
         files = self._session.scalars(
             select(File).where(File.collection_id == present.id)
         )
@@ -206,6 +216,7 @@ class Delivery:
         """
         Store the content of a listed file.
         """
+        checked_path(path)
         job = self._running(job_id, attempt)
         file = self._session.scalar(
             select(File)
@@ -223,12 +234,7 @@ class Delivery:
                 f"the file has {len(content)} bytes, listed were {file.size}"
             )
         sha256 = hashlib.sha256(content).hexdigest()
-        if self._session.get(Blob, sha256) is None:
-            try:
-                with self._session.begin_nested():
-                    self._session.add(Blob(sha256=sha256, content=content))
-            except IntegrityError:
-                pass  # The same content arrived elsewhere at this moment.
+        self._store_blob(sha256, content)
         file.sha256 = sha256
         self._session.flush()
 
@@ -290,8 +296,39 @@ class Delivery:
             for problem in problems[:_MAX_PROBLEMS]
         ]
         queue.close(self._session, job, state, rows, self._clock())
+        self._delete_unused_blobs()
+
+    def _store_blob(self, sha256: str, content: bytes) -> None:
+        """
+        Make sure the content is there, and stays until the file refers to it.
+        """
+        there = (
+            select(Blob.sha256)
+            .where(Blob.sha256 == sha256)
+            .with_for_update(read=True, key_share=True)
+        )
+        for _ in range(3):
+            if self._session.scalar(there) is not None:
+                return
+            try:
+                with self._session.begin_nested():
+                    self._session.execute(
+                        insert(Blob).values(sha256=sha256, content=content)
+                    )
+            except IntegrityError:
+                # The same content arrives elsewhere at this moment.
+                continue
+            return
+        raise ConflictError("the file could not be stored; send it again")
+
+    def _delete_unused_blobs(self) -> None:
+        unused = ~exists().where(File.sha256 == Blob.sha256)
+        # Skip those that another delivery is about to use.
+        found = self._session.scalars(
+            select(Blob.sha256).where(unused).with_for_update(skip_locked=True)
+        ).all()
         self._session.execute(
-            delete(Blob).where(~exists().where(File.sha256 == Blob.sha256))
+            delete(Blob).where(Blob.sha256.in_(found), unused)
         )
 
     def _running(
@@ -304,8 +341,15 @@ class Delivery:
         """
         Return the job with a new lease, if it is the runner's.
 
-        The lock keeps the requests for one job in line.
+        The lock keeps the requests for one job in line. The source is locked
+        first, in the same order as when it is removed.
         """
+        self._session.execute(
+            select(Source.id)
+            .join(Job, Job.source_id == Source.id)
+            .where(Job.id == job_id)
+            .with_for_update(read=True, key_share=True, of=Source)
+        )
         job = self._session.scalar(
             select(Job).where(Job.id == job_id).with_for_update()
         )
@@ -340,11 +384,6 @@ class Delivery:
         return {(f.path, f.version, f.size): f.sha256 for f in files}
 
     def _check_listing(self, files: Sequence[ListedFile]) -> None:
-        if len(files) > self._limits.files:
-            raise TooLargeError(
-                f"{len(files)} files, allowed are {self._limits.files}"
-            )
-        total = 0
         seen: set[str] = set()
         for file in files:
             checked_path(file.path)
@@ -358,12 +397,33 @@ class Delivery:
                     f"{file.path!r} has {file.size} bytes, allowed are "
                     f"{self._limits.file_bytes}"
                 )
-            total += file.size
-        if total > self._limits.total_bytes:
-            raise TooLargeError(
-                f"{total} bytes together, allowed are "
-                f"{self._limits.total_bytes}"
-            )
+
+    def _check_total(
+        self, job: Job, key: str, files: Sequence[ListedFile]
+    ) -> None:
+        """
+        Add up what the job has listed so far, with this collection.
+        """
+        others = Collection.job_id == job.id, Collection.key != key
+        collections = self._session.scalar(
+            select(func.count()).select_from(Collection).where(*others)
+        )
+        count, size = self._session.execute(
+            select(func.count(), func.coalesce(func.sum(File.size), 0))
+            .join(Collection, Collection.id == File.collection_id)
+            .where(*others)
+        ).one()
+        for what, found, allowed in (
+            ("collections", (collections or 0) + 1, self._limits.collections),
+            ("files", count + len(files), self._limits.files),
+            (
+                "bytes",
+                int(size) + sum(file.size for file in files),
+                self._limits.total_bytes,
+            ),
+        ):
+            if found > allowed:
+                raise TooLargeError(f"{found} {what}, allowed are {allowed}")
 
     def _require_contents(self, job: Job) -> None:
         missing = self._session.scalar(
