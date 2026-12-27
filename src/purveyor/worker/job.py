@@ -328,19 +328,31 @@ class Lease(threading.Thread):
     """
 
     def __init__(self, link: JobLink, seconds: int) -> None:
+        """
+        Renew the job in time for a lease of *seconds*.
+        """
         super().__init__(name="lease", daemon=True)
         self._link = link
         self._pause = max(seconds / 4, 1)
         self._over = threading.Event()
 
     def __enter__(self) -> Self:
+        """
+        Start renewing.
+        """
         self.start()
         return self
 
     def __exit__(self, *_: object) -> None:
+        """
+        Stop renewing.
+        """
         self._over.set()
 
     def run(self) -> None:
+        """
+        Renew until told to stop, or until the job is lost.
+        """
         while not self._over.wait(self._pause):
             try:
                 self._link.renew()
