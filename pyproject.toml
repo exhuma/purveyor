@@ -1,6 +1,6 @@
 [project]
 name = "purveyor"
-version = "0.1.0"
+version = "0.2.0"
 description = "Shared spaces, members and file sources for self-hosted web applications"
 readme = "README.md"
 license = "MIT"
