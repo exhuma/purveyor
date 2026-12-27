@@ -79,6 +79,7 @@ class FakeRunner:
         *,
         key: str = "repo",
         revision: str = "r1",
+        problems: tuple[dict[str, str], ...] = (),
     ) -> Response:
         """
         List *files*, a map of paths to contents.
@@ -93,7 +94,12 @@ class FakeRunner:
         ]
         return self.put(
             _url(job, f"collections/{key}"),
-            json={"name": key, "revision": revision, "files": listed},
+            json={
+                "name": key,
+                "revision": revision,
+                "files": listed,
+                "problems": problems,
+            },
         )
 
     def send(

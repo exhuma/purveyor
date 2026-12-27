@@ -88,6 +88,8 @@ class Collection(Base):
     With *job_id* it is still being delivered and nobody sees it. Without,
     it is the present content. *fingerprint* stands for the settings it was
     read with: after a change, the same revision can mean other files.
+    *problems* are what the runner found in it, such as a skipped file. They
+    hold as long as the collection doesn't change.
     """
 
     __tablename__ = "purveyor_collection"
@@ -114,6 +116,9 @@ class Collection(Base):
     name: Mapped[str] = mapped_column(String(500))
     revision: Mapped[str] = mapped_column(String(200))
     fingerprint: Mapped[str] = mapped_column(String(64))
+    problems: Mapped[list[dict[str, str]]] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
 
 
 class Blob(Base):
