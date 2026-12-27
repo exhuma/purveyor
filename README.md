@@ -113,11 +113,27 @@ the person who added it leaves the space; delete it if they still have it.
 [From one person to a large company](docs/deployments.md) shows how much of all
 this a deployment needs, and how it grows.
 
-## What belongs here
+## Scope
 
-Only what every application with spaces needs. The library knows a single
-permission, `manage`, and it never looks into the content of a space. Anything
-that only one application needs stays in that application.
+purveyor brings files from where teams keep them into an application, and keeps
+apart what belongs to which team.
+
+| purveyor does | The application does |
+| --- | --- |
+| Keep spaces, their members, invitations and linked roles | Sign people and agents in, and hand over a `Principal` |
+| Decide what a user may do in a space | Name its permissions, and decide what each of them allows |
+| Keep sources and their access tokens | Offer all this in its own web interface and API |
+| Give jobs to runners, and check what they deliver | Say which files it wants, and make sense of them |
+| Store the delivered files and report problems | Show the files and the problems |
+| Bring its own tables up to date | Provide the database, the encryption key and the configuration |
+
+The only web routes in purveyor are those for runners, because they are the
+interface between two programs that have to agree.
+
+To decide whether something new belongs here, ask: **does a space, a source or a
+runner need it to work?** If not, it belongs into the application, even if
+several applications need the same. Shared code of another kind gets a library
+of its own.
 
 ## Develop
 

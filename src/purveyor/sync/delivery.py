@@ -2,17 +2,15 @@
 Take in what a runner delivers, and make it the present content.
 
 Nothing a runner sends is trusted: paths, sizes and numbers are checked here,
-and the hash of a file is calculated here.
+and the hash of a file is calculated from its content.
 """
 
-import hashlib
 import unicodedata
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import delete, func, insert, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from purveyor.clock import Clock, utc_now
@@ -21,7 +19,8 @@ from purveyor.paths import checked_path
 from purveyor.runners.models import Runner
 from purveyor.sources.models import Source
 from purveyor.sync import queue
-from purveyor.sync.models import Blob, Collection, File, Job, JobState
+from purveyor.sync.content import store_blob
+from purveyor.sync.models import Collection, File, Job, JobState
 
 _MAX_PROBLEMS = 100
 _MAX_MESSAGE = 1000
@@ -233,9 +232,7 @@ class Delivery:
             raise InvalidError(
                 f"the file has {len(content)} bytes, listed were {file.size}"
             )
-        sha256 = hashlib.sha256(content).hexdigest()
-        self._store_blob(sha256, content)
-        file.sha256 = sha256
+        file.sha256 = store_blob(self._session, content)
         self._session.flush()
 
     def succeed(
@@ -296,29 +293,6 @@ class Delivery:
             for problem in problems[:_MAX_PROBLEMS]
         ]
         queue.close(self._session, job, state, rows, self._clock())
-
-    def _store_blob(self, sha256: str, content: bytes) -> None:
-        """
-        Make sure the content is there, and stays until the file refers to it.
-        """
-        there = (
-            select(Blob.sha256)
-            .where(Blob.sha256 == sha256)
-            .with_for_update(read=True, key_share=True)
-        )
-        for _ in range(3):
-            if self._session.scalar(there) is not None:
-                return
-            try:
-                with self._session.begin_nested():
-                    self._session.execute(
-                        insert(Blob).values(sha256=sha256, content=content)
-                    )
-            except IntegrityError:
-                # The same content arrives elsewhere at this moment.
-                continue
-            return
-        raise ConflictError("the file could not be stored; send it again")
 
     def _running(
         self,
