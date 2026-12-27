@@ -113,7 +113,8 @@ address gets a 422 of a different form.
 
 `folders` and `credentials` hold names and the spaces that may use them, never
 a path or a token. A space must exist before it is named here. The short name of
-a deleted space is never used again.
+a deleted space is never used again. `"spaces": ["*"]` offers something to every
+space the runner works for, also to those created later.
 
 The answer has the `id` and `name` of the runner, and whether it is `shared`.
 

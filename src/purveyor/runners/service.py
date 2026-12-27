@@ -25,6 +25,9 @@ from purveyor.spaces.service import SpaceService
 from purveyor.texts import checked_name
 from purveyor.tokens import hash_token, new_token
 
+#: Stands for all spaces in an offer. No short name of a space looks like this.
+EVERY_SPACE = "*"
+
 #: How many runners a space can have.
 MAX_RUNNERS = 20
 
@@ -37,7 +40,8 @@ class Offer(BaseModel):
     A folder or an access token in the configuration of a runner.
 
     Only the *name* is known here, never the path or the token. *spaces* are
-    the short names of the spaces that may use it.
+    the short names of the spaces that may use it, or ``*`` for every space
+    the runner works for.
     """
 
     name: str
@@ -221,7 +225,10 @@ def may_serve(runner: Runner, space: Space) -> bool:
 
 
 def _offered(offers: Sequence[Offer], name: str, space: str) -> bool:
-    return any(o.name == name and space in o.spaces for o in offers)
+    return any(
+        o.name == name and not o.spaces.isdisjoint({space, EVERY_SPACE})
+        for o in offers
+    )
 
 
 def _require_admin(user: Principal) -> None:
