@@ -4,9 +4,6 @@ The same application can serve one person at home or many teams that do not
 trust each other. This page shows what each of them needs, how a deployment
 grows from one to the next, and what your application has to do for it.
 
-> The runner program, and with it the built-in runner, is not part of this
-> version yet. The server side described here is.
-
 ## Three profiles
 
 | | One person | Small team | Large company |
@@ -133,6 +130,8 @@ small ones simple:
 - **Offer a fixed user** for deployments without sign-in: the same `Principal`
   for every request, with `is_admin=True`. It must be off by default. Say
   clearly that such a server must not be reachable from other machines.
+- **Start the built-in runner** with `BuiltInRunner`, and offer a setting to
+  switch it off. [The runner](runner.md) shows how.
 - **Keep runners out of sight** while there is only the built-in one.
 - **Let admins appoint managers** (`SpaceService.appoint_manager`). Without it,
   nobody can take over the spaces of the fixed user.

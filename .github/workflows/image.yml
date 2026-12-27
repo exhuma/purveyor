@@ -1,0 +1,40 @@
+name: image
+
+# Builds the container image of the runner, and publishes it for a version tag.
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/purveyor-runner
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag is the version of the package
+        if: github.ref_type == 'tag'
+        run: grep --line-regexp "version = \"${GITHUB_REF_NAME#v}\"" pyproject.toml
+      - run: docker build --tag "$IMAGE:${GITHUB_REF_NAME#v}" .
+        if: github.ref_type == 'tag'
+      - run: docker build --tag "$IMAGE:test" .
+        if: github.ref_type != 'tag'
+      - name: Check that the image has what the runner needs
+        run: |
+          image="$(docker images --quiet "$IMAGE" | head -n 1)"
+          docker run --rm "$image" --help
+          docker run --rm --entrypoint sh "$image" -c "git --version && ssh -V"
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:${GITHUB_REF_NAME#v}"

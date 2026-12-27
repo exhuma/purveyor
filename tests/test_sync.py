@@ -128,6 +128,37 @@ def test_unchanged_revision_needs_no_listing(
     assert pantry.recipes(source) == SOUP
 
 
+def test_problems_of_a_repository_stay(
+    pantry: Pantry, runner: FakeRunner
+) -> None:
+    """
+    Ensure a skipped file is still reported while its repository is unchanged.
+    """
+    source = pantry.add_source()
+    skipped = {"code": "link_skipped", "subject": "a.txt", "message": "a link"}
+    job = _claimed(runner)
+    runner.list_files(job, {}, problems=(skipped,))
+    runner.finish(job)
+    assert pantry.outcome(source) == ("succeeded", ["link_skipped"])
+
+    pantry.sync_now(source)
+    pantry.clock.advance(timedelta(seconds=1))
+    job = _claimed(runner)
+    runner.put(
+        f"/jobs/{job['id']}/collections/repo?attempt=1",
+        json={"unchanged": True, "revision": "r1"},
+    )
+    runner.finish(job)
+    assert pantry.outcome(source) == ("succeeded", ["link_skipped"])
+
+    pantry.sync_now(source)
+    pantry.clock.advance(timedelta(seconds=1))
+    job = _claimed(runner)
+    runner.list_files(job, {}, revision="r2")
+    runner.finish(job)
+    assert pantry.outcome(source) == ("succeeded", [])
+
+
 def test_new_settings_start_over(pantry: Pantry, runner: FakeRunner) -> None:
     """
     Ensure changed settings end the running job and make old revisions void.

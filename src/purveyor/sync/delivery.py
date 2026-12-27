@@ -83,6 +83,17 @@ class Problem:
 type OnSynced = Callable[[Session, Source], Iterable[Problem]]
 
 
+def _rows(problems: Sequence[Problem]) -> list[dict[str, str]]:
+    return [
+        {
+            "code": problem.code,
+            "subject": problem.subject[:_MAX_MESSAGE],
+            "message": problem.message[:_MAX_MESSAGE],
+        }
+        for problem in problems[:_MAX_PROBLEMS]
+    ]
+
+
 class Delivery:
     """
     What a runner may do with its job. Never commits.
@@ -120,12 +131,15 @@ class Delivery:
         name: str,
         revision: str,
         files: Sequence[ListedFile],
+        problems: Sequence[Problem] = (),
     ) -> list[str]:
         """
         Note the files of a collection. Return the paths to be sent.
 
         A file with a known path and version needs no sending. Listing the
         same collection again replaces the earlier list.
+
+        The *problems* stay with the collection until it changes.
         """
         with span(
             "purveyor.files.list",
@@ -134,36 +148,34 @@ class Delivery:
                 "purveyor.files.listed": len(files),
             },
         ) as current:
+            job = self._running(job_id, attempt)
+            self._check_listing(files)
+            self._check_total(job, key, files)
             wanted = self._list(
-                self._running(job_id, attempt), key, name, revision, files
+                Collection(
+                    source_id=job.source_id,
+                    job_id=job.id,
+                    key=key,
+                    name=name,
+                    revision=revision,
+                    fingerprint=job.fingerprint,
+                    problems=_rows(problems),
+                ),
+                files,
             )
             current.set_attribute("purveyor.files.wanted", len(wanted))
         return wanted
 
     def _list(
-        self,
-        job: Job,
-        key: str,
-        name: str,
-        revision: str,
-        files: Sequence[ListedFile],
+        self, collection: Collection, files: Sequence[ListedFile]
     ) -> list[str]:
-        self._check_listing(files)
-        self._check_total(job, key, files)
-        present = self._present(job.source_id, key)
+        present = self._present(collection.source_id, collection.key)
         known = {} if present is None else self._known(present)
         self._session.execute(
             delete(Collection).where(
-                Collection.job_id == job.id, Collection.key == key
+                Collection.job_id == collection.job_id,
+                Collection.key == collection.key,
             )
-        )
-        collection = Collection(
-            source_id=job.source_id,
-            job_id=job.id,
-            key=key,
-            name=name,
-            revision=revision,
-            fingerprint=job.fingerprint,
         )
         self._session.add(collection)
         self._session.flush()
@@ -222,6 +234,7 @@ class Delivery:
             name=present.name,
             revision=revision,
             files=listed,
+            problems=[Problem(**problem) for problem in present.problems],
         )
 
     def store(
@@ -281,7 +294,11 @@ class Delivery:
         with span("purveyor.sync.apply", about):
             source = self._apply(job, complete=complete)
             with span("purveyor.sync.on_synced", about):
-                found = [*problems, *on_synced(self._session, source)]
+                found = [
+                    *problems,
+                    *self._collected(job.source_id),
+                    *on_synced(self._session, source),
+                ]
             self._close(job, JobState.SUCCEEDED, found)
 
     def _apply(self, job: Job, *, complete: bool) -> Source:
@@ -317,15 +334,20 @@ class Delivery:
     def _close(
         self, job: Job, state: JobState, problems: Sequence[Problem]
     ) -> None:
-        rows = [
-            {
-                "code": problem.code,
-                "subject": problem.subject[:_MAX_MESSAGE],
-                "message": problem.message[:_MAX_MESSAGE],
-            }
-            for problem in problems[:_MAX_PROBLEMS]
-        ]
-        queue.close(self._session, job, state, rows, self._clock())
+        queue.close(self._session, job, state, _rows(problems), self._clock())
+
+    def _collected(self, source_id: uuid.UUID) -> list[Problem]:
+        """
+        Return the problems of all present collections of a source.
+        """
+        rows = self._session.scalars(
+            select(Collection.problems)
+            .where(
+                Collection.source_id == source_id, Collection.job_id.is_(None)
+            )
+            .order_by(Collection.name, Collection.id)
+        )
+        return [Problem(**problem) for row in rows for problem in row]
 
     def _running(
         self,

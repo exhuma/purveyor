@@ -41,7 +41,7 @@ class Pantry:
         self.cipher = Cipher(Cipher.new_key())
         self.sessions = sessionmaker(engine, expire_on_commit=False)
         self.spoiled: Exception | None = None
-        app = FastAPI()
+        app = self.app = FastAPI()
         add_error_handler(app)
         app.include_router(
             runner_router(

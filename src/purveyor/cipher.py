@@ -2,6 +2,9 @@
 Encryption of secrets in the database.
 """
 
+import hashlib
+import hmac
+
 from cryptography.fernet import Fernet, InvalidToken
 
 from purveyor.errors import PurveyorError
@@ -25,6 +28,7 @@ class Cipher:
         Raise ValueError if it is something else.
         """
         self._fernet = Fernet(key)
+        self._key = key.encode()
 
     @staticmethod
     def new_key() -> str:
@@ -49,3 +53,9 @@ class Cipher:
             raise UnreadableSecretError(
                 "the stored access token can't be decrypted; enter it again"
             ) from error
+
+    def derived(self, purpose: str) -> str:
+        """
+        Return a secret for *purpose*, always the same one for this key.
+        """
+        return hmac.new(self._key, purpose.encode(), hashlib.sha256).hexdigest()

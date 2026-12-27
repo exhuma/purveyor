@@ -41,6 +41,32 @@ are attributes of the log record (`extra`).
 - **No record for a source that never syncs.** If no runner can take a job, it
   waits. Look for sources without a recent `Sync finished`.
 
+### The runner
+
+The runner program writes its log to the standard error output, with the
+attributes at the end of each line. The built-in runner uses the output of the
+application.
+
+| Level | Message | Attributes |
+| --- | --- | --- |
+| info | `Registered` | `purveyor.runner.id`, `purveyor.runner.adapters` |
+| info or warning | `Job finished` | `purveyor.job.id`, `purveyor.job.attempt`, `purveyor.job.state`, `purveyor.job.duration`, `purveyor.job.collections`, `purveyor.job.files_sent`, `purveyor.job.problems`, `purveyor.space.slug`, `purveyor.source.adapter`, `error.type` |
+| warning | `Server unreachable` | `error.type`, `purveyor.wait` |
+| warning | `Program git not found, so only folders are read` | |
+| error | `Refused by the server` | `error.type`, `http.response.status_code`, `purveyor.wait` |
+| error | `Credential unusable` | `purveyor.credential.name` |
+| error | `Job broken off by an unexpected error` | the exception |
+| error | `Built-in runner stopped` | `process.exit.code`, `purveyor.wait` |
+
+- **`Job finished`** is a warning if `purveyor.job.state` is `failed`, `lost`
+  (the server gave the job away or the source changed) or `abandoned` (the
+  server did not answer).
+- **`Refused by the server`** with `unauthorized` means that the runner was
+  deleted or has the wrong token.
+- **`purveyor.wait`** is the number of seconds until the next attempt.
+- **`Built-in runner stopped`** comes from the application, which starts it
+  again.
+
 ### Changes by people
 
 These are all on the level info. Each has `user.id`, who did it, and
@@ -79,6 +105,19 @@ application passes as `Principal.subject`.
 | `purveyor.files.list` | Compare the list of files of a runner with what is there | `purveyor.job.id`, `purveyor.files.listed`, `purveyor.files.wanted` |
 | `purveyor.sync.apply` | Make the delivered files the present ones | `purveyor.job.id`, `purveyor.source.id` |
 | `purveyor.sync.on_synced` | The `on_synced` function of the application, within the span above | `purveyor.job.id`, `purveyor.source.id` |
+
+The runner has two of its own:
+
+| Span | What it covers | Attributes |
+| --- | --- | --- |
+| `purveyor.runner.job` | A whole job, from reading to the result | `purveyor.job.id`, `purveyor.job.attempt`, `purveyor.space.slug`, `purveyor.source.adapter` |
+| `purveyor.runner.fetch` | Get the files of a git repository | `server.address` |
+
+The runner sends the id of its trace along, so that the spans of the server
+appear below `purveyor.runner.job`. To see that, both have to export their
+spans. The runner program does not configure an OpenTelemetry SDK: start it with
+`opentelemetry-instrument`. The built-in runner and the container image export
+no spans.
 
 A failed span has `error.type`. There is no span for each file, and none for a
 runner that asks for work.

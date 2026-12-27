@@ -53,7 +53,7 @@ from purveyor.sync.delivery import (
 from purveyor.sync.models import Collection, Job
 
 MEDIA_TYPE = "application/vnd.purveyor.runner+json"
-VERSION = "1.0"
+VERSION = "1.1"
 
 #: Enough for a listing of 5000 files with long paths and addresses.
 _MAX_JSON_BYTES = 8 * 1024 * 1024
@@ -129,6 +129,12 @@ class _File(BaseModel):
     author: _Text = ""
 
 
+class _Problem(BaseModel):
+    code: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,50}$")]
+    message: _Text
+    subject: _Text = ""
+
+
 class _Listing(BaseModel):
     name: Annotated[
         str,
@@ -137,6 +143,7 @@ class _Listing(BaseModel):
     ]
     revision: _Token
     files: list[_File]
+    problems: list[_Problem] = []
 
 
 class _Unchanged(BaseModel):
@@ -146,12 +153,6 @@ class _Unchanged(BaseModel):
 
 class _CollectionBody(RootModel[_Unchanged | _Listing]):
     pass
-
-
-class _Problem(BaseModel):
-    code: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,50}$")]
-    message: _Text
-    subject: _Text = ""
 
 
 class _Result(BaseModel):
@@ -317,6 +318,7 @@ class _Routes:
                 name=listing.name,
                 revision=listing.revision,
                 files=[ListedFile(**f.model_dump()) for f in listing.files],
+                problems=[Problem(**p.model_dump()) for p in listing.problems],
             )
 
         return _answer({"wanted": await self._run(request, action)})

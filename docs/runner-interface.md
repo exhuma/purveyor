@@ -1,7 +1,8 @@
 # The runner interface
 
 How a runner gets work from an application (the *server*) and delivers files.
-This page is for people who write or debug a runner.
+This page is for people who write or debug a runner. To run the one that comes
+with this library, read [The runner](runner.md).
 
 - The runner always calls the server, never the other way round.
 - The runner reads files and sends them. It does not interpret them.
@@ -79,7 +80,7 @@ Every request carries two headers:
 
 ```text
 Authorization: Bearer <runner token>
-Accept: application/vnd.purveyor.runner+json; v=1.0
+Accept: application/vnd.purveyor.runner+json; v=1.1
 ```
 
 A runner sends its token only over HTTPS, or to the same machine.
@@ -196,6 +197,9 @@ GitLab source has one for each project. `PUT /jobs/{id}/collections/{key}`:
   "files": [
     {"path": "docs/a.md", "version": "c2a7…", "size": 812,
      "url": "https://…", "author": "…"}
+  ],
+  "problems": [
+    {"code": "link_skipped", "subject": "docs/b.md", "message": "…"}
   ]
 }
 ```
@@ -231,6 +235,8 @@ sequenceDiagram
 - If `known` has the present revision for this key, the runner may send
   `{"unchanged": true, "revision": "9f3c…"}` instead. The answer
   `other_revision` means that it has to list the files after all.
+- `problems` are about this collection, and optional. The server repeats them
+  after every sync until the collection is listed again.
 - `url` is empty or starts with `https://` or `http://`.
 
 Paths are relative, have `/` between their parts and are in Unicode normal form
@@ -251,10 +257,12 @@ the body. Nobody sees the file yet.
   "outcome": "succeeded",
   "complete": true,
   "problems": [
-    {"code": "link_skipped", "subject": "docs/b.md", "message": "…"}
+    {"code": "group_unavailable", "subject": "platform", "message": "…"}
   ]
 }
 ```
+
+`problems` are those that belong to no collection.
 
 With `succeeded`, all delivered collections replace the old ones in one step.
 With `complete`, collections that this job did not mention are removed; without
