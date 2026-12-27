@@ -3,6 +3,8 @@
 # -*- release-file: changelog-releases.yaml -*-
 # -*- issue-url-template: https://github.com/exhuma/purveyor/issues/{id} -*-
 # version   ; type    ; subject                       ; issues ;i;h; detail
+unreleased  ; added   ; Read git repositories, GitLab projects and folders with the program ``purveyor-runner`` ; ; ; ;
+unreleased  ; added   ; Start a built-in runner together with the application ; ; ; ;
 unreleased  ; added   ; Let runners report problems of one repository, which stay until it changes ; ; ; ;
 0.1.0       ; added   ; Register git, GitLab and folder sources and have runners deliver their files ; ; ; ;
 0.1.0       ; added   ; Manage spaces with members, invitations and linked roles ; ; ; ;

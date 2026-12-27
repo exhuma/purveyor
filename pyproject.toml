@@ -22,14 +22,18 @@ dependencies = [
 
 [project.optional-dependencies]
 postgresql = ["psycopg[binary]>=3.3.6"]
+runner = ["certifi>=2026.1.4", "httpx>=0.28.1"]
+
+[project.scripts]
+purveyor-runner = "purveyor.worker.program:main"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
     "mypy>=1.18",
     "opentelemetry-sdk>=1.44",
     "pytest>=9.1.1",
     "ruff>=0.17.1",
+    "uvicorn>=0.38",
 ]
 
 [build-system]

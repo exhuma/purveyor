@@ -1,7 +1,8 @@
 # The runner interface
 
 How a runner gets work from an application (the *server*) and delivers files.
-This page is for people who write or debug a runner.
+This page is for people who write or debug a runner. To run the one that comes
+with this library, read [The runner](runner.md).
 
 - The runner always calls the server, never the other way round.
 - The runner reads files and sends them. It does not interpret them.

@@ -17,12 +17,13 @@ There are no releases on PyPI. Pin a git tag instead:
 
 ```toml
 dependencies = [
-    "purveyor[postgresql] @ git+https://github.com/exhuma/purveyor@v0.1.0",
+    "purveyor[postgresql,runner] @ git+https://github.com/exhuma/purveyor@v0.1.0",
 ]
 ```
 
 It needs Python 3.14 or newer, and SQLite or PostgreSQL as the database. Leave
-out `[postgresql]` if you use SQLite.
+out `postgresql` if you use SQLite, and `runner` if the application does not
+start a runner itself.
 
 ## Use
 
@@ -103,6 +104,20 @@ app.include_router(runner_router(api), prefix="/api/runner")
 add_error_handler(app)
 ```
 
+The runner is part of this library. For a small deployment, the application
+starts one itself, as a process of its own:
+
+```python
+from purveyor.builtin import BuiltInRunner
+
+with BuiltInRunner(sessions, cipher, "http://127.0.0.1:8000/api/runner"):
+    ...  # as long as the application runs
+```
+
+Others run it on another machine, from the container image
+`ghcr.io/exhuma/purveyor-runner`. [The runner](docs/runner.md) describes both,
+and what a runner can be allowed to read.
+
 A stored access token is sent to the runner that gets the job, so every manager
 of a space can find it out by adding a runner. A token that other managers must
 not know belongs into the configuration of a runner. A runner keeps working when
@@ -124,7 +139,8 @@ apart what belongs to which team.
 | Keep spaces, their members, invitations and linked roles | Sign people and agents in, and hand over a `Principal` |
 | Decide what a user may do in a space | Name its permissions, and decide what each of them allows |
 | Keep sources and their access tokens | Offer all this in its own web interface and API |
-| Give jobs to runners, and check what they deliver | Say which files it wants, and make sense of them |
+| Read git repositories, GitLab projects and folders with its runner | Say which files it wants, and make sense of them |
+| Give jobs to runners, and check what they deliver | Decide whether to start the built-in runner |
 | Store the delivered files and report problems | Show the files and the problems |
 | Bring its own tables up to date | Provide the database, the encryption key and the configuration |
 
