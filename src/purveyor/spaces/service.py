@@ -32,6 +32,7 @@ from purveyor.spaces.models import (
     RoleGrant,
     Space,
 )
+from purveyor.sync.content import delete_unused_blobs
 from purveyor.texts import checked_name, checked_text
 from purveyor.tokens import hash_token, new_token
 
@@ -194,6 +195,7 @@ class SpaceService:
         self._session.delete(self.managed(user, slug))
         self._session.add(FormerSpace(slug=slug))
         self._session.flush()
+        delete_unused_blobs(self._session)
 
     def members(self, user: Principal, slug: str) -> Sequence[Member]:
         """

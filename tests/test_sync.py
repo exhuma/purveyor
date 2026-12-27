@@ -807,16 +807,31 @@ def test_other_interface_version_is_refused(runner: FakeRunner) -> None:
     assert answer.json()["code"] == "unsupported_version"
 
 
-def test_removed_source_leaves_nothing_behind(
-    pantry: Pantry, runner: FakeRunner
+@pytest.mark.parametrize("removed", ["source", "space", "unfinished job"])
+def test_contents_go_with_what_needed_them(
+    pantry: Pantry, runner: FakeRunner, removed: str
 ) -> None:
     """
-    Ensure the files of a removed source are gone after the next sync.
+    Ensure contents are deleted at once, except those that are still in use.
     """
-    source = _synced(pantry, runner)
+    _, bar_runner = pantry.add_runner(None)
+    pantry.add_space("bar")
+    staying = pantry.add_source("bar")
+    job = _claimed(bar_runner)
+    bar_runner.deliver(job, {"soup.txt": b"water"})
+    bar_runner.finish(job)
+    source = pantry.add_source()
+    job = _claimed(runner)
+    runner.deliver(job, SOUP)
+    if removed != "unfinished job":
+        runner.finish(job)
     with pantry.sessions.begin() as session:
-        pantry.services(session)[0].remove(ANN, "kitchen", source.id)
-    pantry.add_source()
-    runner.finish(_claimed(runner))
+        if removed == "space":
+            SpaceService(session, PANTRY).delete(ANN, "kitchen")
+        elif removed == "source":
+            pantry.services(session)[0].remove(ANN, "kitchen", source.id)
+        else:
+            queue.cancel(session, source.id, pantry.clock())
     with pantry.sessions() as session:
-        assert session.scalars(select(Blob)).all() == []
+        assert session.scalars(select(Blob.content)).all() == [b"water"]
+    assert pantry.recipes(staying) == {"soup.txt": b"water"}

@@ -18,6 +18,7 @@ from purveyor.runners.service import Capabilities, capabilities
 from purveyor.sources.models import CredentialKind, Source
 from purveyor.sources.settings import host_of
 from purveyor.spaces.models import Space
+from purveyor.sync.content import delete_unused_blobs
 from purveyor.sync.models import Collection, Job, JobState
 
 #: How long a runner may be silent before its job goes to another one.
@@ -84,6 +85,7 @@ def close(
     job.lease_until = None
     session.flush()
     session.execute(delete(Collection).where(Collection.job_id == job.id))
+    delete_unused_blobs(session)
     kept = (
         select(Job.id)
         .where(Job.source_id == job.source_id)

@@ -1,12 +1,12 @@
 """
-Read the present files of a source.
+Read the present files of a source, and drop contents nobody needs.
 """
 
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.orm import Session
 
 from purveyor.sync.models import Blob, Collection, File, Job
@@ -49,6 +49,20 @@ def files(session: Session, source_id: uuid.UUID) -> Iterator[StoredFile]:
             url=file.url,
             author=file.author,
         )
+
+
+def delete_unused_blobs(session: Session) -> None:
+    """
+    Delete the contents that no file refers to any more.
+
+    Call it after everything that removes files.
+    """
+    unused = ~exists().where(File.sha256 == Blob.sha256)
+    # Skip those that a delivery is about to use.
+    found = session.scalars(
+        select(Blob.sha256).where(unused).with_for_update(skip_locked=True)
+    ).all()
+    session.execute(delete(Blob).where(Blob.sha256.in_(found), unused))
 
 
 def last_job(session: Session, source_id: uuid.UUID) -> Job | None:

@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import delete, exists, func, insert, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -296,7 +296,6 @@ class Delivery:
             for problem in problems[:_MAX_PROBLEMS]
         ]
         queue.close(self._session, job, state, rows, self._clock())
-        self._delete_unused_blobs()
 
     def _store_blob(self, sha256: str, content: bytes) -> None:
         """
@@ -320,16 +319,6 @@ class Delivery:
                 continue
             return
         raise ConflictError("the file could not be stored; send it again")
-
-    def _delete_unused_blobs(self) -> None:
-        unused = ~exists().where(File.sha256 == Blob.sha256)
-        # Skip those that another delivery is about to use.
-        found = self._session.scalars(
-            select(Blob.sha256).where(unused).with_for_update(skip_locked=True)
-        ).all()
-        self._session.execute(
-            delete(Blob).where(Blob.sha256.in_(found), unused)
-        )
 
     def _running(
         self,

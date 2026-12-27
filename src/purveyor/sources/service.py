@@ -21,6 +21,7 @@ from purveyor.sources.models import CredentialKind, Source
 from purveyor.sources.settings import SourceSettings, parse_settings
 from purveyor.spaces.models import Space
 from purveyor.spaces.service import SpaceService
+from purveyor.sync.content import delete_unused_blobs
 from purveyor.sync.queue import cancel, request_sync
 from purveyor.texts import checked_name, checked_text
 
@@ -195,6 +196,7 @@ class SourceService:
         space = self._spaces.managed(user, slug)
         self._session.delete(self._get(space, source_id))
         self._session.flush()
+        delete_unused_blobs(self._session)
 
     def sync_now(
         self, user: Principal, slug: str, source_id: uuid.UUID
