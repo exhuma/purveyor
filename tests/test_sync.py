@@ -8,15 +8,16 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, event, func, select
 
 from purveyor.cipher import Cipher
-from purveyor.errors import ConflictError
+from purveyor.errors import ConflictError, NotFoundError
 from purveyor.runners.service import authenticate
 from purveyor.sources.models import Source
 from purveyor.sources.service import RunnerCredential, StoredCredential
 from purveyor.spaces import SpaceService
 from purveyor.sync import queue
+from purveyor.sync.content import files
 from purveyor.sync.delivery import Delivery, Limits
 from purveyor.sync.models import Blob, Collection, Job
 from tests.conftest import PANTRY, FakeClock
@@ -108,6 +109,53 @@ def test_only_changed_files_are_sent(
     assert pantry.recipes(source) == now
     with pantry.sessions() as session:
         assert session.scalar(select(func.count()).select_from(Blob)) == 2
+
+
+def test_listing_loads_no_contents(
+    engine: Engine, pantry: Pantry, runner: FakeRunner
+) -> None:
+    """
+    Ensure a listing has all sizes, also of files sent earlier, but no content.
+    """
+    source = _synced(pantry, runner)
+    pantry.sync_now(source)
+    job = _claimed(runner)
+    now = {"broth.txt": b"water", "soup.txt": b"water", "tea.txt": b"leaves"}
+    assert runner.deliver(job, now, revision="r2") == ["broth.txt", "tea.txt"]
+    runner.finish(job)
+    statements: list[str] = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def note(*args: Any) -> None:
+        statements.append(args[2])
+
+    with pantry.sessions() as session:
+        listed = list(files(session, source.id))
+        assert any("purveyor_file" in sql for sql in statements)
+        assert not any("purveyor_blob" in sql for sql in statements)
+        assert {file.path: file.size for file in listed} == {
+            "broth.txt": 5,
+            "soup.txt": 5,
+            "tea.txt": 6,
+        }
+        assert {file.path: file.open().read() for file in listed} == now
+
+
+def test_opening_a_removed_content(pantry: Pantry, runner: FakeRunner) -> None:
+    """
+    Ensure a file that a sync has removed since the listing can't be opened.
+    """
+    source = _synced(pantry, runner)
+    with pantry.sessions() as session:
+        soup, cake = files(session, source.id)
+        session.commit()
+        pantry.sync_now(source)
+        job = _claimed(runner)
+        runner.deliver(job, {"soup.txt": b"water"}, revision="r2")
+        runner.finish(job)
+        with pytest.raises(NotFoundError, match="list the files again"):
+            cake.open()
+        assert soup.open().read() == b"water"
 
 
 def test_unchanged_revision_needs_no_listing(

@@ -64,7 +64,7 @@ class Pantry:
         if self.spoiled is not None:
             raise self.spoiled
         for file in files(session, source.id):
-            if not file.content:
+            if not file.size:
                 yield Problem(
                     code="empty_recipe", subject=file.path, message="no text"
                 )
@@ -148,9 +148,15 @@ class Pantry:
     def recipes(self, source: Source) -> dict[str, bytes]:
         """
         Return what users see of a source: paths and contents.
+
+        Each file is opened while the listing still goes on.
         """
+        recipes = {}
         with self.sessions() as session:
-            return {f.path: f.content for f in files(session, source.id)}
+            for file in files(session, source.id):
+                with file.open() as stream:
+                    recipes[file.path] = stream.read()
+        return recipes
 
     def outcome(self, source: Source) -> tuple[str, list[str]]:
         """

@@ -8,52 +8,77 @@ move out of the database without a change elsewhere.
 import hashlib
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from io import BytesIO
+from typing import BinaryIO, cast
 
 from sqlalchemy import delete, exists, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from purveyor.errors import ConflictError
+from purveyor.errors import ConflictError, NotFoundError
 from purveyor.sync.models import Blob, Collection, File, Job
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class StoredFile:
     """
-    A file with its content. *collection* is the name of its repository.
+    A file without its content. *collection* is the name of its repository.
+
+    *size* is the number of bytes that :meth:`open` provides.
     """
 
     collection: str
     revision: str
     path: str
     sha256: str
-    content: bytes
+    size: int
     url: str
     author: str
+    _session: Session = field(repr=False, compare=False)
+
+    def open(self) -> BinaryIO:
+        """
+        Return the content as a stream. Read from it, then close it.
+
+        This uses the session that listed the file, during the listing or
+        later. Raise NotFoundError if a sync has removed the content since
+        then: list the files again.
+        """
+        content = self._session.scalar(
+            select(Blob.content).where(Blob.sha256 == self.sha256)
+        )
+        if content is None:
+            raise NotFoundError(
+                f"the content of {self.path!r} is gone; list the files again"
+            )
+        return BytesIO(content)
 
 
 def files(session: Session, source_id: uuid.UUID) -> Iterator[StoredFile]:
     """
     Yield the present files of a source, ordered by collection and path.
+
+    This loads no contents: open the files you need.
     """
     rows = session.execute(
-        select(Collection, File, Blob)
+        select(Collection, File)
         .join(File, File.collection_id == Collection.id)
-        .join(Blob, Blob.sha256 == File.sha256)
         .where(Collection.source_id == source_id, Collection.job_id.is_(None))
         .order_by(Collection.name, Collection.id, File.path)
         .execution_options(yield_per=100)
     )
-    for collection, file, blob in rows:
+    for collection, file in rows:
         yield StoredFile(
             collection=collection.name,
             revision=collection.revision,
             path=file.path,
-            sha256=blob.sha256,
-            content=blob.content,
+            # Present files always have their content.
+            sha256=cast(str, file.sha256),
+            size=file.size,
             url=file.url,
             author=file.author,
+            _session=session,
         )
 
 
