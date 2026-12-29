@@ -110,6 +110,18 @@ add_error_handler(app)
 loads the content of one file. If a sync has removed it since the listing,
 `open` raises `NotFoundError`: list the files again.
 
+purveyor keeps the delivered files, so an application needs no copy of them.
+It derives what it needs from them, such as a search index, and can do that
+again at any time. `sha256` shows whether a content has changed, without
+opening the file.
+
+`on_synced` runs inside the transaction of the sync, before the commit. Keep it
+short: on SQLite, it blocks everyone else who wants to write.
+
+All services are synchronous, and so are `files` and `open`. In an async
+application, call them in a route defined with plain `def`, or with FastAPI's
+`run_in_threadpool`.
+
 The runner is part of this library. For a small deployment, the application
 starts one itself, as a process of its own:
 
