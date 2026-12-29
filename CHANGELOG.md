@@ -1,6 +1,29 @@
 # Changelog
 
 
+## Release 0.3.0 (2026-12-29)
+
+A listing of files no longer loads their contents.
+
+Replace 
+`file.content` with `file.open().read()`, and only for the
+files that 
+you need. The tables have not changed.
+
+
+
+### Added
+- Show the size of a file in the listing, as ``StoredFile.size``
+
+### Changed
+- ☆ **List the files of a source without loading their contents**
+
+  ``files()``
+      yields files without ``content``. Call ``open()`` on the files you need: it
+      returns a binary stream. It raises ``NotFoundError`` if a sync has removed
+      the content since the listing; list the files again then.
+
+
 ## Release 0.2.0 (2026-12-27)
 
 The runner is here: a program that reads the sources.
