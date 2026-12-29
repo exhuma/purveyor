@@ -90,7 +90,9 @@ from purveyor.web import RunnerApi, add_error_handler, runner_router
 
 def on_synced(session, source):
     for file in files(session, source.id):
-        ...  # take over file.path and file.content
+        if file.path.endswith("/index.md"):
+            with file.open() as stream:
+                ...  # check stream.read()
     return []
 
 
@@ -103,6 +105,10 @@ api = RunnerApi(
 app.include_router(runner_router(api), prefix="/api/runner")
 add_error_handler(app)
 ```
+
+`files` lists the present files of a source, without their contents. `open`
+loads the content of one file. If a sync has removed it since the listing,
+`open` raises `NotFoundError`: list the files again.
 
 The runner is part of this library. For a small deployment, the application
 starts one itself, as a process of its own:

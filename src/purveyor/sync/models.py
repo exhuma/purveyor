@@ -137,6 +137,7 @@ class File(Base):
     A file in a collection. *sha256* is empty until its content arrives.
 
     *version* changes whenever the content does. The runner chooses it.
+    *size* is what the runner listed. A content of another size is refused.
     """
 
     __tablename__ = "purveyor_file"
