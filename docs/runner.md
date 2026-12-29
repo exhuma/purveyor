@@ -53,7 +53,7 @@ container:
 docker run --detach --restart unless-stopped --name runner \
   --env PURVEYOR_RUNNER_SERVER=https://pantry.example.org/api/runner \
   --env PURVEYOR_RUNNER_TOKEN=run_… \
-  ghcr.io/exhuma/purveyor-runner:0.2.0
+  ghcr.io/exhuma/purveyor-runner:0.3.0
 ```
 
 The log shows `Registered`. This runner reads every repository that needs no
@@ -61,7 +61,7 @@ access token, from any server. For anything else it needs a configuration file:
 
 ```sh
   --volume ./runner.toml:/etc/purveyor/runner.toml:ro \
-  ghcr.io/exhuma/purveyor-runner:0.2.0 --config /etc/purveyor/runner.toml
+  ghcr.io/exhuma/purveyor-runner:0.3.0 --config /etc/purveyor/runner.toml
 ```
 
 Without a container, install the library with the extra `runner` and start

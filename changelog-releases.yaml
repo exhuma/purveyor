@@ -2,6 +2,13 @@
 meta:
   version: "1.0"
 releases:
+  "0.3.0":
+    date: 2026-12-29
+    notes: |
+      A listing of files no longer loads their contents.
+
+      Replace `file.content` with `file.open().read()`, and only for the
+      files that you need. The tables have not changed.
   "0.2.0":
     date: 2026-12-27
     notes: |

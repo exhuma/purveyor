@@ -3,11 +3,11 @@
 # -*- release-file: changelog-releases.yaml -*-
 # -*- issue-url-template: https://github.com/exhuma/purveyor/issues/{id} -*-
 # version   ; type    ; subject                       ; issues ;i;h; detail
-unreleased  ; changed ; List the files of a source without loading their contents ; ;;*;"``files()``
+0.3.0       ; changed ; List the files of a source without loading their contents ; ;;*;"``files()``
     yields files without ``content``. Call ``open()`` on the files you need: it
     returns a binary stream. It raises ``NotFoundError`` if a sync has removed
     the content since the listing; list the files again then."
-unreleased  ; added   ; Show the size of a file in the listing, as ``StoredFile.size`` ; ; ; ;
+0.3.0       ; added   ; Show the size of a file in the listing, as ``StoredFile.size`` ; ; ; ;
 0.2.0       ; added   ; Read git repositories, GitLab projects and folders with the program ``purveyor-runner`` ; ; ; ;
 0.2.0       ; added   ; Start a built-in runner together with the application ; ; ; ;
 0.2.0       ; added   ; Let runners report problems of one repository, which stay until it changes ; ; ; ;
