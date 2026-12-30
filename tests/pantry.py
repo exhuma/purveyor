@@ -11,6 +11,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from purveyor.cipher import Cipher
+from purveyor.errors import NotFoundError
 from purveyor.identity import Principal
 from purveyor.runners.models import Runner
 from purveyor.runners.service import RunnerService
@@ -149,14 +150,19 @@ class Pantry:
         """
         Return what users see of a source: paths and contents.
 
-        Each file is opened while the listing still goes on.
+        Each file is opened while the listing still goes on. If a sync has
+        just removed one, the listing starts again.
         """
-        recipes = {}
-        with self.sessions() as session:
-            for file in files(session, source.id):
-                with file.open() as stream:
-                    recipes[file.path] = stream.read()
-        return recipes
+        while True:
+            recipes = {}
+            with self.sessions() as session:
+                try:
+                    for file in files(session, source.id):
+                        with file.open() as stream:
+                            recipes[file.path] = stream.read()
+                except NotFoundError:
+                    continue
+            return recipes
 
     def outcome(self, source: Source) -> tuple[str, list[str]]:
         """
