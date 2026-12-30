@@ -456,6 +456,42 @@ def test_two_runners_never_get_the_same_job(pantry: Pantry) -> None:
     assert len(set(ids)) == len(ids) == 6
 
 
+def test_spaces_take_turns(pantry: Pantry) -> None:
+    """
+    Ensure a space with many jobs does not keep the others waiting.
+    """
+    pantry.add_space("bar")
+    for space, count in (("kitchen", 4), ("bar", 2)):
+        for _ in range(count):
+            pantry.add_source(space)
+            pantry.clock.advance(timedelta(milliseconds=1))
+    [(_, first), (_, second)] = [pantry.add_runner(None) for _ in range(2)]
+    order = []
+    for _ in range(3):
+        # Two runners at the same time, which end their jobs one by one.
+        jobs = [_claimed(first), _claimed(second)]
+        order.append([job["space"] for job in jobs])
+        for runner, job in zip((first, second), jobs, strict=True):
+            pantry.clock.advance(timedelta(milliseconds=1))
+            runner.finish(job)
+    assert order == [["kitchen", "bar"]] * 2 + [["kitchen", "kitchen"]]
+
+
+def test_slow_space_waits_for_the_others(pantry: Pantry) -> None:
+    """
+    Ensure one runner does the job of another space before the next slow one.
+    """
+    pantry.add_source()
+    pantry.add_source()
+    _, runner = pantry.add_runner(None)
+    slow = _claimed(runner)
+    pantry.clock.advance(timedelta(minutes=1))
+    pantry.add_space("bar")
+    pantry.add_source("bar")
+    runner.finish(slow)
+    assert [_claimed(runner)["space"] for _ in range(2)] == ["bar", "kitchen"]
+
+
 def test_runner_of_another_space_gets_nothing(pantry: Pantry) -> None:
     """
     Ensure a runner works only for its own space.

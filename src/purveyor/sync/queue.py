@@ -7,10 +7,20 @@ are due are queued and the ones of lost runners are given up.
 
 import logging
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, Row, and_, delete, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Row,
+    and_,
+    delete,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -111,7 +121,10 @@ def claim(
     session: Session, runner: Runner, now: datetime
 ) -> tuple[Job, Source, Space] | None:
     """
-    Give *runner* the oldest job it can do, or ``None`` if there is none.
+    Give *runner* a job it can do, or ``None`` if there is none.
+
+    The spaces take turns, so that one with many or slow sources does not keep
+    the others waiting. Within a space, the oldest job comes first.
     """
     _queue_due(session, now)
     _give_up_lost(session, now)
@@ -126,6 +139,7 @@ def claim(
             Source.settings,
             Source.credential_kind,
             Source.credential,
+            Source.space_id,
             Space.slug,
         )
         .join(Source, Source.id == Job.source_id)
@@ -140,7 +154,7 @@ def claim(
         )
         .order_by(Job.created_at, Job.id)
     ).all()
-    for row in waiting:
+    for row in _in_turn(session, waiting, now):
         if not _has_access(able, row):
             continue
         job = _take(session, row.id, row.attempt, runner, now)
@@ -162,6 +176,38 @@ def _free(now: datetime) -> ColumnElement[bool]:
         Job.state == JobState.QUEUED,
         and_(Job.state == JobState.RUNNING, Job.lease_until <= now),
     )
+
+
+def _in_turn(
+    session: Session, waiting: Sequence[Row[*tuple[Any, ...]]], now: datetime
+) -> Sequence[Row[*tuple[Any, ...]]]:
+    """
+    Put the jobs of those spaces first that have waited longest for a turn.
+    """
+    spaces = {row.space_id for row in waiting}
+    if len(spaces) < 2:
+        return waiting
+    running = and_(Job.state == JobState.RUNNING, Job.lease_until > now)
+    served = {
+        space_id: (count, ended)
+        for space_id, count, ended in session.execute(
+            select(
+                Source.space_id,
+                func.count().filter(running),
+                func.max(Job.finished_at),
+            )
+            .join(Job, Job.source_id == Source.id)
+            .where(Source.space_id.in_(spaces))
+            .group_by(Source.space_id)
+        )
+    }
+
+    def turn(row: Row[*tuple[Any, ...]]) -> tuple[int, bool, datetime]:
+        count, ended = served[row.space_id]
+        return count, ended is not None, ended or now
+
+    # Jobs with the same turn keep their order.
+    return sorted(waiting, key=turn)
 
 
 def _queue_due(session: Session, now: datetime) -> None:

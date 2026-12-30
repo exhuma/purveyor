@@ -85,7 +85,8 @@ runner to its space:
 Teams without such needs keep using the shared runners. If these reach different
 servers, each one announces its hosts and only gets the jobs for them. More
 runners also share the work: each job goes to the first suitable one that asks.
-A job that no runner fits stays in the queue.
+The spaces take turns, so many or slow sources of one space do not hold up the
+others for long. A job that no runner fits stays in the queue.
 
 The built-in runner should be switched off here. It runs next to the server's
 own secrets and in the server's network.
