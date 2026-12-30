@@ -30,9 +30,10 @@ flowchart LR
     B --> R[(Repositories<br/>and folders)]
 ```
 
-You create a space, add the address of a repository and are done. The
-application starts its built-in runner and registers it. You never see a
-runner token.
+You list the servers and folders to read in the configuration of the built-in
+runner. Then you create a space, add the address of a repository and are done.
+The application starts the runner and registers it. You never see a runner
+token.
 
 - **Sign-in:** without it, everybody who reaches the server is you. That is fine
   while the server, your browser and your agents are on one machine. If anything
@@ -117,7 +118,7 @@ space, who then removes the old user.
   data from one to the other. SQLite takes one writer at a time and suits a
   single server process. If your application offers both, choose PostgreSQL
   when you expect many teams.
-- **Who may create spaces.** By default everybody. `"*"` on a shared runner then
+- **Who may create spaces.** By default everybody, up to ten each. `"*"` on a shared runner then
   opens a folder to everybody who can sign in. Before a deployment gets users
   who should not read it, name the spaces instead.
 - **Stored tokens.** Every manager of a space can get at them by adding a
@@ -137,6 +138,8 @@ small ones simple:
 - **Let admins appoint managers** (`SpaceService.appoint_manager`). Without it,
   nobody can take over the spaces of the fixed user.
 - **Make `SpacePolicy.create_role` a setting**, so that a company can limit who
-  creates spaces.
+  creates spaces. `spaces_per_person` is worth one as well.
+- **Reserve the short names your application gives a meaning to**, such as a
+  space that it creates itself, with `SpacePolicy.reserved`.
 
 `tests/test_growth.py` takes one deployment through all three profiles.

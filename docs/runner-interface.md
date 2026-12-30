@@ -114,14 +114,14 @@ address gets a 422 of a different form.
 ```
 
 `hosts`, `folders` and `credentials` hold names and the spaces that may use
-them, never a path or a token. A space must exist before it is named here. The
-short name of a deleted space is never used again. `"spaces": ["*"]` offers
+them, never a path or a token. A space must exist before it is named here. Only
+an admin can create a space that a shared runner names, and the short name of a
+deleted space is never used again. `"spaces": ["*"]` offers
 something to every space the runner works for, also to those created later.
 
 `hosts` are the servers the runner reads repositories from, in lower case. A
 port belongs to the name if the address of the source has one, as in
-`git.example.org:2222`. A runner that leaves `hosts` out gets jobs for every
-host; with an empty list it gets none.
+`git.example.org:2222`. A runner without `hosts` only gets jobs for folders.
 
 The answer has the `id` and `name` of the runner, and whether it is `shared`.
 

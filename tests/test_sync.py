@@ -555,6 +555,11 @@ def test_job_goes_to_a_runner_that_serves_the_host(
     for hosts in ({}, {"other.example.org": ["*"]}, {host: ["bar"]}):
         wrong.register("git", "gitlab", hosts=hosts)
         assert wrong.claim() is None
+    # An older runner whose configuration has no hosts.
+    for able in ({}, {"hosts": None}):
+        old = wrong.put("/runner", json={"adapters": ["git", "gitlab"]} | able)
+        assert old.status_code == 200
+        assert wrong.claim() is None
     right.register("git", "gitlab", hosts={host: ["kitchen"]})
     assert right.claim() is not None
 

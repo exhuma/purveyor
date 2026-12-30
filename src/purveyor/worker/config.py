@@ -110,7 +110,7 @@ class CredentialSection(_Section):
 
 class Config(_Section):
     """
-    All a runner knows. Without *hosts*, it reads from any server.
+    All a runner knows. It reads from no other servers than *hosts*.
     """
 
     server: Annotated[str, AfterValidator(_server)]
@@ -118,7 +118,7 @@ class Config(_Section):
     token_file: _Path | None = None
     ca_file: _Path | None = None
     known_hosts_file: _Path | None = None
-    hosts: dict[_Host, HostSection] | None = None
+    hosts: dict[_Host, HostSection] = {}
     folders: dict[_Name, FolderSection] = {}
     credentials: dict[_Name, CredentialSection] = {}
 
@@ -141,10 +141,9 @@ class Config(_Section):
         """
         Return what the runner tells the server: names, no paths or tokens.
         """
-        hosts = None if self.hosts is None else _offers(self.hosts)
         return Capabilities(
             adapters=adapters,
-            hosts=hosts,
+            hosts=_offers(self.hosts),
             folders=_offers(self.folders),
             credentials=_offers(self.credentials),
         )

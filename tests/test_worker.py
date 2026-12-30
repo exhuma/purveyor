@@ -25,7 +25,7 @@ from purveyor.builtin import BUILT_IN_ID, BuiltInRunner
 from purveyor.runners.models import Runner
 from purveyor.sources.models import Source
 from purveyor.sources.service import RunnerCredential, StoredCredential
-from purveyor.sync.content import files
+from purveyor.sync.content import files, last_job
 from purveyor.worker import program
 from purveyor.worker.config import SERVER_ENV, TOKEN_ENV, ConfigError, load
 from purveyor.worker.job import Lease, reader_for
@@ -150,6 +150,8 @@ def start(pantry: Pantry, tmp_path: Path) -> Iterator[_Start]:
 def _trusting(host: GitHost, spaces: str = '["*"]') -> str:
     return f"""
         ca_file = "{host.certificate}"
+        [hosts."{host.name}"]
+        spaces = ["*"]
         [credentials.reader]
         token_env = "GITLAB_TOKEN"
         hosts = ["{host.name}"]
@@ -221,6 +223,26 @@ def test_git_ref_and_path(pantry: Pantry, host: GitHost, start: _Start) -> None:
     assert read(ref="v2") == (("failed", ["ref_missing"]), {})
 
 
+def test_servers_have_to_be_listed(
+    pantry: Pantry,
+    host: GitHost,
+    start: _Start,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Ensure nobody makes a runner read from a server that no operator named.
+    """
+    monkeypatch.setattr("purveyor.worker.server._WAIT_SECONDS", 0)
+    host.commit("recipes", SOUP)
+    kitchen = start(f'ca_file = "{host.certificate}"')
+    source = pantry.add_source(settings={"url": f"{host.url}/recipes.git"})
+    assert kitchen.server.claim() is None, "the server keeps the job back"
+    with pantry.sessions() as session:
+        job = last_job(session, source.id)
+        assert job is not None and job.state == "queued"
+    assert host.fetches() == 0
+
+
 def test_git_trouble_leaves_the_files(
     pantry: Pantry, host: GitHost, start: _Start
 ) -> None:
@@ -272,6 +294,8 @@ os.execvp("git", ["git", "upload-pack", {str(host.repositories)!r} +
     monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
     kitchen = start(f"""
         known_hosts_file = "/etc/known"
+        [hosts."git.example.org"]
+        spaces = ["*"]
         [credentials.deploy]
         key_file = "{key}"
         hosts = ["git.example.org"]

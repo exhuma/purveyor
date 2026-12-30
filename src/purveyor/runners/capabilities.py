@@ -3,8 +3,9 @@ What a runner can do, and for which spaces.
 """
 
 from collections.abc import Sequence
+from typing import Annotated, Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator
 
 #: Stands for all spaces in an offer. No short name of a space looks like this.
 EVERY_SPACE = "*"
@@ -23,13 +24,18 @@ class Offer(BaseModel):
     spaces: frozenset[str]
 
 
+def _or_none(hosts: Any) -> Any:
+    return () if hosts is None else hosts
+
+
 class Capabilities(BaseModel):
     """
-    What a runner can do, as it says itself. Without *hosts*, it reads any.
+    What a runner can do, as it says itself. Without *hosts*, it reads none.
     """
 
     adapters: frozenset[str] = frozenset()
-    hosts: tuple[Offer, ...] | None = None
+    #: Older runners leave this out or send null when nobody configured it.
+    hosts: Annotated[tuple[Offer, ...], BeforeValidator(_or_none)] = ()
     folders: tuple[Offer, ...] = ()
     credentials: tuple[Offer, ...] = ()
 
@@ -38,7 +44,7 @@ class Capabilities(BaseModel):
         """
         The short names of all spaces that may use something of the runner.
         """
-        offers = (*(self.hosts or ()), *self.folders, *self.credentials)
+        offers = (*self.hosts, *self.folders, *self.credentials)
         named = frozenset[str]().union(*(offer.spaces for offer in offers))
         return named - {EVERY_SPACE}
 
@@ -46,7 +52,7 @@ class Capabilities(BaseModel):
         """
         Return whether the runner reads from the host for *space*.
         """
-        return self.hosts is None or _offered(self.hosts, name, space)
+        return _offered(self.hosts, name, space)
 
     def has_folder(self, name: str, space: str) -> bool:
         """

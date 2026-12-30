@@ -49,7 +49,7 @@ application.
 
 | Level | Message | Attributes |
 | --- | --- | --- |
-| info | `Registered` | `purveyor.runner.id`, `purveyor.runner.adapters` |
+| info | `Registered` | `purveyor.runner.id`, `purveyor.runner.adapters`, `purveyor.runner.hosts` |
 | info or warning | `Job finished` | `purveyor.job.id`, `purveyor.job.attempt`, `purveyor.job.state`, `purveyor.job.duration`, `purveyor.job.collections`, `purveyor.job.files_sent`, `purveyor.job.problems`, `purveyor.space.slug`, `purveyor.source.adapter`, `error.type` |
 | warning | `Server unreachable` | `error.type`, `purveyor.wait` |
 | warning | `Program git not found, so only folders are read` | |
@@ -61,6 +61,8 @@ application.
 - **`Job finished`** is a warning if `purveyor.job.state` is `failed`, `lost`
   (the server gave the job away or the source changed) or `abandoned` (the
   server did not answer).
+- **`Registered`** has the number of servers in `purveyor.runner.hosts`. With 0,
+  the runner only reads folders.
 - **`Refused by the server`** with `unauthorized` means that the runner was
   deleted or has the wrong token.
 - **`purveyor.wait`** is the number of seconds until the next attempt.

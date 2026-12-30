@@ -109,7 +109,7 @@ class Server:
         """
         Say what the runner can do. Return its id and name.
         """
-        body = able.model_dump(mode="json", exclude_none=True)
+        body = able.model_dump(mode="json")
         answer = self.send("PUT", "runner", attempts=1, json=body)
         return dict(_json(answer))
 

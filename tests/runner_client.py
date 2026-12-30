@@ -8,6 +8,8 @@ from typing import Any
 from fastapi.testclient import TestClient
 from httpx import Response
 
+#: The server in the addresses of the tests' sources.
+HOST = "git.example.org"
 ACCEPT = "application/vnd.purveyor.runner+json; v=1.0"
 
 
@@ -40,6 +42,8 @@ class FakeRunner:
     ) -> Response:
         """
         Say what this runner can do; names map to the allowed spaces.
+
+        Without *hosts*, it can read from the usual one of the tests.
         """
 
         def offers(items: dict[str, list[str]] | None) -> list[Any]:
@@ -50,11 +54,10 @@ class FakeRunner:
 
         able = {
             "adapters": adapters or ["git"],
+            "hosts": offers({HOST: ["*"]} if hosts is None else hosts),
             "folders": offers(folders),
             "credentials": offers(credentials),
         }
-        if hosts is not None:
-            able["hosts"] = offers(hosts)
         return self.put("/runner", json=able)
 
     def claim(self, wait_seconds: int = 0) -> dict[str, Any] | None:
