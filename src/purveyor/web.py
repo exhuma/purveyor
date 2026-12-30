@@ -63,6 +63,8 @@ _MAX_CAPABILITIES_BYTES = 64 * 1024
 
 _log = logging.getLogger(__name__)
 _MAX_WAIT_SECONDS = 25
+#: How often all waiting runners together look for a job.
+_LOOKS_PER_SECOND = 50
 
 
 class UnauthorizedError(PurveyorError):
@@ -196,6 +198,8 @@ class _Routes:
 
     def __init__(self, api: RunnerApi) -> None:
         self._api = api
+        #: How many requests are waiting for a job in this process.
+        self._waiting = 0
 
     async def _run[T](
         self, request: Request, action: Callable[[Session, Runner], T]
@@ -278,13 +282,20 @@ class _Routes:
                 )
                 return None
 
-        while True:
-            job = await self._run(request, action)
-            if job is not None:
-                return _answer(job, 201)
-            if loop.time() >= end or await request.is_disconnected():
-                return Response(status_code=204)
-            await asyncio.sleep(1)
+        self._waiting += 1
+        try:
+            while True:
+                job = await self._run(request, action)
+                if job is not None:
+                    return _answer(job, 201)
+                left = end - loop.time()
+                if left <= 0 or await request.is_disconnected():
+                    return Response(status_code=204)
+                # All of them together must not keep the server busy.
+                pause = max(1, self._waiting / _LOOKS_PER_SECOND)
+                await asyncio.sleep(min(pause, left))
+        finally:
+            self._waiting -= 1
 
     async def renew(
         self, request: Request, job_id: uuid.UUID, attempt: _Attempt

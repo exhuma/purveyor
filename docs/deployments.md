@@ -86,8 +86,9 @@ runner to its space:
 Teams without such needs keep using the shared runners. If these reach different
 servers, each one announces its hosts and only gets the jobs for them. More
 runners also share the work: each job goes to the first suitable one that asks.
-The spaces take turns, so many or slow sources of one space do not hold up the
-others for long. A job that no runner fits stays in the queue.
+People take turns with the spaces they have created, so nobody holds up the
+others for long with many spaces or slow sources. Spaces that an admin has
+created each have their own turn. A job that no runner fits stays in the queue.
 
 The built-in runner should be switched off here. It runs next to the server's
 own secrets and in the server's network.
@@ -121,6 +122,10 @@ space, who then removes the old user.
 - **Who may create spaces.** By default everybody, up to ten each. `"*"` on a shared runner then
   opens a folder to everybody who can sign in. Before a deployment gets users
   who should not read it, name the spaces instead.
+- **How much a space may hold.** By default, one source can deliver 200 MB, and
+  all sources of a space together 600 MB. With ten spaces each, that is 6 GB per
+  person. If you don't know everybody who can sign in, limit who may create
+  spaces.
 - **Stored tokens.** Every manager of a space can get at them by adding a
   runner. That is fine while they trust each other.
 
@@ -139,6 +144,11 @@ small ones simple:
   nobody can take over the spaces of the fixed user.
 - **Make `SpacePolicy.create_role` a setting**, so that a company can limit who
   creates spaces. `spaces_per_person` is worth one as well.
+- **Choose the limits** in `RunnerApi.limits` to fit your content. `Limits` has
+  numbers for one source, and `full_sources` says how many times as much all
+  sources of a space may have together.
+- **Limit the number of requests** in front of the server, for the runner
+  interface as well. Every user can create a runner token.
 - **Reserve the short names your application gives a meaning to**, such as a
   space that it creates itself, with `SpacePolicy.reserved`.
 

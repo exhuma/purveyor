@@ -22,7 +22,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from purveyor.runners.capabilities import Capabilities
 from purveyor.runners.models import Runner
@@ -43,6 +43,10 @@ KEEP_JOBS = 20
 _DUE_AT_ONCE = 100
 
 _ACTIVE = (JobState.QUEUED, JobState.RUNNING)
+
+#: What decides whose turn it is: the running jobs, since when they wait, and
+#: whether they had a turn at all.
+type _Turn = tuple[int, datetime, bool]
 
 _log = logging.getLogger(__name__)
 
@@ -98,6 +102,7 @@ def close(
     job.finished_at = now
     job.lease_until = None
     session.flush()
+    _note_turn(session, job.source_id, now)
     session.execute(delete(Collection).where(Collection.job_id == job.id))
     delete_unused_blobs(session)
     kept = (
@@ -123,8 +128,9 @@ def claim(
     """
     Give *runner* a job it can do, or ``None`` if there is none.
 
-    The spaces take turns, so that one with many or slow sources does not keep
-    the others waiting. Within a space, the oldest job comes first.
+    The spaces and the people who created them take turns, so that nobody with
+    many or slow sources keeps the others waiting. Within a space, the oldest
+    job comes first.
     """
     _queue_due(session, now)
     _give_up_lost(session, now)
@@ -182,32 +188,75 @@ def _in_turn(
     session: Session, waiting: Sequence[Row[*tuple[Any, ...]]], now: datetime
 ) -> Sequence[Row[*tuple[Any, ...]]]:
     """
-    Put the jobs of those spaces first that have waited longest for a turn.
+    Put the jobs first that have waited longest for a turn.
+
+    People take turns with all spaces they have created, and then those spaces
+    among themselves. Otherwise, whoever has more spaces gets more turns. A
+    new space goes to the end of the line, for the same reason.
     """
-    spaces = {row.space_id for row in waiting}
-    if len(spaces) < 2:
+    ids = {row.space_id for row in waiting}
+    if len(ids) < 2:
         return waiting
-    running = and_(Job.state == JobState.RUNNING, Job.lease_until > now)
-    served = {
-        space_id: (count, ended)
-        for space_id, count, ended in session.execute(
-            select(
-                Source.space_id,
-                func.count().filter(running),
-                func.max(Job.finished_at),
-            )
-            .join(Job, Job.source_id == Source.id)
-            .where(Source.space_id.in_(spaces))
-            .group_by(Source.space_id)
+    creators = select(Space.created_by).where(
+        Space.id.in_(ids), Space.created_by.is_not(None)
+    )
+    spaces = session.execute(
+        select(
+            Space.id,
+            Space.created_by,
+            Space.created_at,
+            Space.last_served_at,
+            func.count(Job.id).label("running"),
         )
+        .outerjoin(Source, Source.space_id == Space.id)
+        .outerjoin(
+            Job,
+            and_(
+                Job.source_id == Source.id,
+                Job.state == JobState.RUNNING,
+                Job.lease_until > now,
+            ),
+        )
+        .where(or_(Space.id.in_(ids), Space.created_by.in_(creators)))
+        .group_by(Space.id)
+    ).all()
+    of_space: dict[uuid.UUID, _Turn] = {}
+    of_person: dict[str | uuid.UUID, _Turn] = {}
+    for space in spaces:
+        served = space.last_served_at
+        turn = space.running, served or space.created_at, served is not None
+        of_space[space.id] = turn
+        person = space.created_by or space.id
+        others = of_person.get(person, (0, *turn[1:]))
+        of_person[person] = (
+            others[0] + turn[0],
+            *max(others[1:], turn[1:]),
+        )
+    order = {
+        space.id: of_person[space.created_by or space.id] + of_space[space.id]
+        for space in spaces
     }
+    # Jobs of the same space keep their order.
+    return sorted(waiting, key=lambda row: order[row.space_id])
 
-    def turn(row: Row[*tuple[Any, ...]]) -> tuple[int, bool, datetime]:
-        count, ended = served[row.space_id]
-        return count, ended is not None, ended or now
 
-    # Jobs with the same turn keep their order.
-    return sorted(waiting, key=turn)
+def _note_turn(session: Session, source_id: uuid.UUID, now: datetime) -> None:
+    """
+    Note that a runner works for the space of this source.
+
+    If somebody is changing the space, this is left out: waiting for them could
+    end in a deadlock, and one missing note does no harm.
+    """
+    space = aliased(Space)
+    free = (
+        select(space.id)
+        .join(Source, Source.space_id == space.id)
+        .where(Source.id == source_id)
+        .with_for_update(of=space, skip_locked=True, key_share=True)
+    )
+    session.execute(
+        update(Space).where(Space.id.in_(free)).values(last_served_at=now)
+    )
 
 
 def _queue_due(session: Session, now: datetime) -> None:
@@ -284,7 +333,9 @@ def _take(
         return None
     # What an earlier attempt delivered is of no use any more.
     session.execute(delete(Collection).where(Collection.job_id == job_id))
-    return session.get_one(Job, job_id, populate_existing=True)
+    job = session.get_one(Job, job_id, populate_existing=True)
+    _note_turn(session, job.source_id, now)
+    return job
 
 
 def _about(job: Job, runner_id: uuid.UUID | None) -> dict[str, object]:

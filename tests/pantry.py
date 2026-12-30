@@ -70,13 +70,13 @@ class Pantry:
                     code="empty_recipe", subject=file.path, message="no text"
                 )
 
-    def add_space(self, slug: str) -> None:
+    def add_space(self, slug: str, user: Principal = ANN) -> None:
         """
-        Create a space for Ann.
+        Create a space, by default for Ann.
         """
         with self.sessions.begin() as session:
             spaces = SpaceService(session, PANTRY, self.clock)
-            spaces.create(ANN, slug=slug, name=slug)
+            spaces.create(user, slug=slug, name=slug)
 
     def refuse_shared_runners(self, slug: str) -> None:
         """

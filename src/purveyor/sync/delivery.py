@@ -7,10 +7,10 @@ and the hash of a file is calculated from its content.
 
 import unicodedata
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.orm import Session
 
 from purveyor._tracing import span
@@ -25,6 +25,9 @@ from purveyor.sync.models import Collection, File, Job, JobState
 
 _MAX_PROBLEMS = 100
 _MAX_MESSAGE = 1000
+
+#: Numbers of collections, files and bytes.
+type _Amount = tuple[int, int, int]
 
 
 class OtherRevisionError(ConflictError):
@@ -43,12 +46,16 @@ class TooLargeError(InvalidError):
 class Limits:
     """
     How much one source may deliver, all its collections together.
+
+    All sources of a space together may have as much as *full_sources* that
+    reach these limits.
     """
 
     file_bytes: int = 1024 * 1024
     collections: int = 500
     files: int = 10_000
     total_bytes: int = 200 * 1024 * 1024
+    full_sources: int = 3
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -319,6 +326,11 @@ class Delivery:
         for collection in delivered:
             collection.job_id = None
         self._session.flush()
+        # Not known before: collections the job did not mention can stay.
+        for source_id, amount in self._amounts(
+            Collection.source_id == job.source_id, Collection.job_id.is_(None)
+        ):
+            self._require_within_limits(source_id, amount)
         return self._session.get_one(Source, job.source_id)
 
     def fail(
@@ -422,26 +434,64 @@ class Delivery:
         """
         Add up what the job has listed so far, with this collection.
         """
-        others = Collection.job_id == job.id, Collection.key != key
-        collections = self._session.scalar(
-            select(func.count()).select_from(Collection).where(*others)
-        )
-        count, size = self._session.execute(
-            select(func.count(), func.coalesce(func.sum(File.size), 0))
-            .join(Collection, Collection.id == File.collection_id)
-            .where(*others)
-        ).one()
-        for what, found, allowed in (
-            ("collections", (collections or 0) + 1, self._limits.collections),
-            ("files", count + len(files), self._limits.files),
-            (
-                "bytes",
-                int(size) + sum(file.size for file in files),
-                self._limits.total_bytes,
-            ),
+        total = 1, len(files), sum(file.size for file in files)
+        for _, others in self._amounts(
+            Collection.job_id == job.id, Collection.key != key
         ):
-            if found > allowed:
-                raise TooLargeError(f"{found} {what}, allowed are {allowed}")
+            total = _added(total, others)
+        self._require_within_limits(job.source_id, total)
+
+    def _require_within_limits(
+        self, source_id: uuid.UUID, total: _Amount
+    ) -> None:
+        """
+        Raise TooLargeError if *total* is too much for the source or its space.
+        """
+        limits = self._limits
+        allowed = limits.collections, limits.files, limits.total_bytes
+        _require_at_most(allowed, total, "the source")
+        space = select(Source.space_id).where(Source.id == source_id)
+        others: dict[uuid.UUID, _Amount] = {}
+        for other_id, amount in self._amounts(
+            Collection.source_id.in_(
+                select(Source.id).where(
+                    Source.space_id == space.scalar_subquery(),
+                    Source.id != source_id,
+                )
+            )
+        ):
+            # A source that is just being delivered is there twice: mostly the
+            # same files, which are stored once.
+            before = others.get(other_id, (0, 0, 0))
+            others[other_id] = (
+                max(before[0], amount[0]),
+                max(before[1], amount[1]),
+                max(before[2], amount[2]),
+            )
+        for amount in others.values():
+            total = _added(total, amount)
+        times = limits.full_sources
+        allowed = allowed[0] * times, allowed[1] * times, allowed[2] * times
+        _require_at_most(allowed, total, "all sources of the space")
+
+    def _amounts(
+        self, *where: ColumnElement[bool]
+    ) -> Iterator[tuple[uuid.UUID, _Amount]]:
+        """
+        Yield how much each source has, present and delivered separately.
+        """
+        for source_id, collections, files, size in self._session.execute(
+            select(
+                Collection.source_id,
+                func.count(Collection.id.distinct()),
+                func.count(File.path),
+                func.coalesce(func.sum(File.size), 0),
+            )
+            .outerjoin(File, File.collection_id == Collection.id)
+            .where(*where)
+            .group_by(Collection.source_id, Collection.job_id)
+        ):
+            yield source_id, (collections, files, int(size))
 
     def _require_contents(self, job: Job) -> None:
         missing = self._session.scalar(
@@ -452,3 +502,16 @@ class Delivery:
         )
         if missing is not None:
             raise InvalidError(f"the content of {missing!r} is missing")
+
+
+def _added(one: _Amount, other: _Amount) -> _Amount:
+    return one[0] + other[0], one[1] + other[1], one[2] + other[2]
+
+
+def _require_at_most(allowed: _Amount, found: _Amount, whose: str) -> None:
+    kinds = "collections", "files", "bytes"
+    for kind, most, count in zip(kinds, allowed, found, strict=True):
+        if count > most:
+            raise TooLargeError(
+                f"{whose} would have {count} {kind}, allowed are {most}"
+            )

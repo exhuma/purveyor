@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, event, func, select
 
+from purveyor import web
 from purveyor.cipher import Cipher
 from purveyor.errors import ConflictError, NotFoundError
 from purveyor.runners.service import authenticate
@@ -20,10 +21,11 @@ from purveyor.sync import queue
 from purveyor.sync.content import files
 from purveyor.sync.delivery import Delivery, Limits
 from purveyor.sync.models import Blob, Collection, Job
-from tests.conftest import PANTRY, FakeClock
+from tests.conftest import PANTRY, FakeClock, person
 from tests.pantry import ANN, GIT, ROOT, Pantry
 from tests.runner_client import FakeRunner
 
+BEN = person("ben")
 SOUP = {"soup.txt": b"water", "sweet/cake.txt": b"flour"}
 FOLDER = {"folder": "shelf"}
 
@@ -492,6 +494,72 @@ def test_slow_space_waits_for_the_others(pantry: Pantry) -> None:
     assert [_claimed(runner)["space"] for _ in range(2)] == ["bar", "kitchen"]
 
 
+def test_people_take_turns(pantry: Pantry) -> None:
+    """
+    Ensure nobody gets more turns by having more spaces or new sources.
+    """
+    for slug, user in (("bar", ANN), ("garden", BEN), ("cellar", ROOT)):
+        pantry.add_space(slug, user)
+    pantry.add_space("attic", ROOT)
+    _, runner = pantry.add_runner(None)
+    others = {"garden": BEN, "cellar": ROOT, "attic": ROOT}
+    for slug, user in others.items():
+        for _ in range(2):
+            pantry.add_source(slug, user=user)
+    served = []
+    for _ in range(12):
+        # Ann replaces her sources all the time, so all her jobs are new.
+        mine = [pantry.add_source(slug) for slug in ("kitchen", "bar")]
+        pantry.clock.advance(timedelta(minutes=1))
+        job = _claimed(runner)
+        served.append(job["space"])
+        if job["space"] in others:
+            runner.finish(job)
+        with pantry.sessions.begin() as session:
+            sources = pantry.services(session)[0]
+            for slug, source in zip(("kitchen", "bar"), mine, strict=True):
+                sources.remove(ANN, slug, source.id)
+    anns = [slug for slug in served if slug not in others]
+    # An admin creates spaces for others: each of them has its own turn.
+    assert len(anns) == 3
+    assert set(anns) == {"kitchen", "bar"}
+    assert all(set(served[at : at + 4]) > set(others) for at in (0, 4, 8))
+
+
+def test_changing_a_space_holds_up_no_runner(pantry: Pantry) -> None:
+    """
+    Ensure a runner gets its job while somebody changes the space.
+    """
+    if pantry.sessions.kw["bind"].dialect.name == "sqlite":
+        pytest.skip("SQLite has only one lock for everything")
+    pantry.add_source()
+    _, runner = pantry.add_runner(None)
+    with ThreadPoolExecutor(1) as pool:
+        with pantry.sessions.begin() as session:
+            SpaceService(session, PANTRY, pantry.clock).managed(ANN, "kitchen")
+            claimed = pool.submit(_claimed, runner)
+            assert claimed.result(timeout=5)["space"] == "kitchen"
+
+
+def test_many_waiting_runners_look_less_often(
+    pantry: Pantry, runner: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Ensure the server stays quick however many requests wait for a job.
+    """
+    looks = []
+    claim = queue.claim
+
+    def counted(*given: Any) -> Any:
+        looks.append(1)
+        return claim(*given)
+
+    monkeypatch.setattr(queue, "claim", counted)
+    monkeypatch.setattr(web, "_LOOKS_PER_SECOND", 0.1)
+    assert runner.claim(wait_seconds=2) is None
+    assert len(looks) == 2
+
+
 def test_runner_of_another_space_gets_nothing(pantry: Pantry) -> None:
     """
     Ensure a runner works only for its own space.
@@ -656,6 +724,55 @@ def test_limits_count_for_the_whole_job(
     assert runner.list_files(job, {}, key="b").status_code == 200
     assert runner.list_files(job, {}, key="c").status_code == 200
     assert runner.list_files(job, {}, key="d").status_code == 413
+
+
+def test_limits_count_for_what_stays(
+    pantry: Pantry, runner: FakeRunner
+) -> None:
+    """
+    Ensure a runner can't add more and more collections in many jobs.
+    """
+    source = pantry.add_source()
+    job = _claimed(runner)
+    for key in "abc":
+        runner.deliver(job, {f"{key}.txt": b""}, key=key)
+    runner.finish(job)
+    pantry.sync_now(source)
+    job = _claimed(runner)
+    runner.deliver(job, {"d.txt": b""}, key="d")
+    assert runner.finish(job, complete=False).status_code == 413
+    assert set(pantry.recipes(source)) == {"a.txt", "b.txt", "c.txt"}
+    assert runner.finish(job, outcome="failed").status_code == 204
+
+
+def test_limits_count_for_the_whole_space(
+    pantry: Pantry, runner: FakeRunner
+) -> None:
+    """
+    Ensure many sources can't fill the disk, and full ones can still change.
+    """
+
+    def full(content: bytes) -> dict[str, bytes]:
+        return {f"{number}.txt": content * 100 for number in range(3)}
+
+    for _ in range(3):
+        pantry.add_source()
+    for content in (b"a", b"b"):
+        pantry.clock.advance(timedelta(minutes=5))
+        jobs = [_claimed(runner) for _ in range(3)]
+        for job in jobs:
+            runner.deliver(job, full(content), revision=content.hex())
+        for job in jobs:
+            assert runner.finish(job).status_code == 204
+
+    pantry.add_source()
+    refused = runner.list_files(_claimed(runner), {"soup.txt": b"x"})
+    assert refused.status_code == 413
+    assert "all sources of the space" in refused.json()["message"]
+    pantry.add_space("bar")
+    pantry.add_source("bar")
+    _, neighbour = pantry.add_runner("bar")
+    assert neighbour.deliver(_claimed(neighbour), {"soup.txt": b"x"})
 
 
 def test_huge_capabilities_are_refused(runner: FakeRunner) -> None:

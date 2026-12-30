@@ -84,7 +84,7 @@ class SpaceService:
             name=checked_name(name),
             description=_checked_description(description),
             created_at=now,
-            created_by=user.subject,
+            created_by=None if user.is_admin else user.subject,
         )
         try:
             with self._session.begin_nested():
