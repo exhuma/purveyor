@@ -5,6 +5,7 @@ The server checks them when a source is saved, and the runner when it gets
 the job, because it doesn't trust the server blindly.
 """
 
+import re
 from typing import Annotated, Any, ClassVar, Self
 from urllib.parse import urlsplit
 
@@ -19,6 +20,14 @@ from pydantic import (
 
 from purveyor.errors import InvalidError
 from purveyor.paths import checked_path
+
+#: The server in an address: maybe a user, a name or IP address, maybe a port.
+_SERVER = re.compile(
+    r"([A-Za-z0-9_][A-Za-z0-9_.-]*@)?"
+    r"([A-Za-z0-9_][A-Za-z0-9_.-]*|\[[0-9A-Fa-f:.]+\])"
+    r"(:[0-9]+)?"
+)
+_ODD = re.compile(r"[\s\x00-\x1f\x7f\\]")
 
 
 def _plain_url(url: str, schemes: tuple[str, ...]) -> str:
@@ -36,8 +45,10 @@ def _plain_url(url: str, schemes: tuple[str, ...]) -> str:
         raise ValueError("the address must not contain a user or password")
     if parts.query or parts.fragment:
         raise ValueError("the address must not contain ? or #")
-    # Git would read a leading hyphen as an option.
-    if host.startswith("-") or (parts.username or "").startswith("-"):
+    # Programs disagree about odd characters: git decodes a "%", for example,
+    # and would then go to another server than the one that was checked. It
+    # would also read a leading hyphen as an option.
+    if not _SERVER.fullmatch(parts.netloc) or _ODD.search(url):
         raise ValueError("this is not a valid address")
     return url.rstrip("/")
 
