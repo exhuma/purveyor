@@ -147,8 +147,8 @@ small ones simple:
 - **Choose the limits** in `RunnerApi.limits` to fit your content. `Limits` has
   numbers for one source, and `full_sources` says how many times as much all
   sources of a space may have together.
-- **Limit the number of requests** in front of the server, for the runner
-  interface as well. Every user can create a runner token.
+- **Tell operators to limit the calls** of `POST /claims` in front of the server
+  if strangers can sign in: everybody with a space can create a runner token.
 - **Reserve the short names your application gives a meaning to**, such as a
   space that it creates itself, with `SpacePolicy.reserved`.
 

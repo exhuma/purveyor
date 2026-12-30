@@ -68,7 +68,7 @@ docker run --detach --restart unless-stopped --name runner \
   --env PURVEYOR_RUNNER_SERVER=https://pantry.example.org/api/runner \
   --env PURVEYOR_RUNNER_TOKEN=run_… \
   --volume ./runner.toml:/etc/purveyor/runner.toml:ro \
-  ghcr.io/exhuma/purveyor-runner:0.3.0 --config /etc/purveyor/runner.toml
+  ghcr.io/exhuma/purveyor-runner:0.4.0 --config /etc/purveyor/runner.toml
 ```
 
 The log shows `Registered`, with the number of servers in

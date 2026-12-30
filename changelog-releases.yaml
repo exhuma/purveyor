@@ -2,6 +2,17 @@
 meta:
   version: "1.0"
 releases:
+  "0.4.0":
+    date: 2026-12-30
+    notes: |
+      Protection against misuse, for applications that let many people in.
+
+      Before you update, list the servers of your sources under `[hosts]` in
+      the configuration of each runner. Without that, a runner reads folders
+      only.
+
+      The tables have changed: run `upgrade` after the update.
+      `Capabilities` and `Offer` are now in `purveyor.runners.capabilities`.
   "0.3.0":
     date: 2026-12-29
     notes: |
