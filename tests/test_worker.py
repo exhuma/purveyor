@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +115,14 @@ class _Kitchen:
         self.server = Server(url, lambda: token, tools.certificates)
         self.runner = program.Runner(self.server, tools)
         self.runner.register()
+
+    def shorten_jobs(self, *, seconds: float) -> None:
+        """
+        Allow less time than an operator can configure.
+        """
+        tools = self.runner._tools
+        short = tools.config.model_copy(update={"job_minutes": seconds / 60})
+        self.runner._tools = replace(tools, config=short)
 
     def sync(self, source: Source) -> tuple[str, list[str]]:
         """
@@ -357,6 +366,111 @@ def test_gitlab_group(pantry: Pantry, host: GitHost, start: _Start) -> None:
     assert set(pantry.recipes(source)) == {"two.txt"}
 
 
+@pytest.mark.parametrize(
+    ("file", "depth", "code"),
+    [
+        ("soup.txt", 5, "too_many_files"),
+        ("notes.md", 7, "repository_too_large"),
+    ],
+    ids=["wanted", "not wanted"],
+)
+def test_tiny_repository_with_countless_files(
+    pantry: Pantry,
+    host: GitHost,
+    start: _Start,
+    file: str,
+    depth: int,
+    code: str,
+) -> None:
+    """
+    Ensure millions of paths neither fill the memory nor stop the runner.
+    """
+    host.commit_bomb("bomb", file, depth)
+    host.commit("recipes", SOUP)
+    kitchen = start(_trusting(host))
+    bomb = pantry.add_source(settings={"url": f"{host.url}/bomb.git"})
+    assert kitchen.sync(bomb) == ("failed", [code])
+    good = pantry.add_source(settings={"url": f"{host.url}/recipes.git"})
+    assert kitchen.sync(good) == ("succeeded", [])
+
+
+def test_repository_that_would_fill_the_disk(
+    pantry: Pantry, host: GitHost, start: _Start
+) -> None:
+    """
+    Ensure git stops when a repository gets larger than configured.
+    """
+    host.commit("recipes", SOUP | {"film.mp4": os.urandom(3 * 1024 * 1024)})
+    # Then the server sends everything, and not only small files.
+    host.configure("recipes", "uploadpack.allowFilter", "false")
+    source = pantry.add_source(settings={"url": f"{host.url}/recipes.git"})
+    small = start(f"repository_megabytes = 1\n{_trusting(host)}")
+    assert small.sync(source) == ("failed", ["repository_too_large"])
+    large = start(f"repository_megabytes = 4\n{_trusting(host)}")
+    assert large.sync(source) == ("succeeded", [])
+
+
+@pytest.mark.parametrize(
+    ("limit", "extra", "code"),
+    [
+        ("_MOST_PAGES", {"X-Next-Page": "1"}, "too_many_projects"),
+        ("_ANSWER_BYTES", {}, "gitlab_unavailable"),
+        # Not unpacked, however small it looks.
+        ("", {"Content-Encoding": "gzip"}, "succeeded"),
+    ],
+    ids=["endless pages", "large answer", "compressed answer"],
+)
+def test_gitlab_that_wants_to_do_harm(
+    pantry: Pantry,
+    host: GitHost,
+    start: _Start,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: str,
+    extra: dict[str, str],
+    code: str,
+) -> None:
+    """
+    Ensure a server that only looks like GitLab can't keep the runner busy.
+    """
+    host.commit("team/one", {"one.txt": b"x"})
+    # Empty projects are left out, so they never add up to too many.
+    host.add_project(
+        "team/one", default_branch="main" if limit != "_MOST_PAGES" else None
+    )
+    host.extra = extra
+    if limit:
+        monkeypatch.setattr(f"purveyor.worker.gitlab.{limit}", 3)
+    kitchen = start(_trusting(host))
+    source = pantry.add_source(
+        adapter="gitlab", settings={"url": host.url, "groups": ["team"]}
+    )
+    state, problems = kitchen.sync(source)
+    assert code in (state, *problems)
+
+
+def test_job_that_takes_too_long(
+    pantry: Pantry, host: GitHost, start: _Start
+) -> None:
+    """
+    Ensure a slow server costs the others some time, but not all of it.
+    """
+    for name in ("team/one", "team/two"):
+        host.commit(name, {"soup.txt": b"water"})
+        host.add_project(name)
+    kitchen = start(_trusting(host))
+    kitchen.shorten_jobs(seconds=1)
+    source = pantry.add_source(
+        adapter="gitlab", settings={"url": host.url, "groups": ["team"]}
+    )
+    host.before = lambda path: time.sleep(3 if "one" in path else 0)
+    began = time.monotonic()
+    assert kitchen.sync(source) == ("failed", ["job_timeout"])
+    assert time.monotonic() - began < 3
+    host.before = lambda _path: None
+    kitchen.shorten_jobs(seconds=60)
+    assert kitchen.sync(source) == ("succeeded", [])
+
+
 def test_gitlab_projects(pantry: Pantry, host: GitHost, start: _Start) -> None:
     """
     Ensure single projects can be named, and a new name is reported.
@@ -469,7 +583,7 @@ def _order(**changes: Any) -> Order:
             "credential": {"kind": "none"},
             "include": [],
             "exclude": [],
-            "limits": {"file_bytes": 1, "collections": 1},
+            "limits": {"file_bytes": 1, "collections": 1, "files": 1},
             "known": {},
         }
         | changes

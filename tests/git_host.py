@@ -49,6 +49,8 @@ class GitHost:
         #: Old and new names of repositories that have moved.
         self.moved: dict[str, str] = {}
         self.before: Callable[[str], object] = lambda _path: None
+        #: More headers for the answers of GitLab.
+        self.extra: dict[str, str] = {}
         host = self
 
         class Handler(_Handler):
@@ -113,6 +115,36 @@ class GitHost:
         )
         _git(work, "push", "-q", str(bare), f"HEAD:refs/heads/{branch}")
         return _git(work, "rev-parse", "HEAD")
+
+    def configure(self, name: str, key: str, value: str) -> None:
+        """
+        Change a setting of git for one repository.
+        """
+        _git(self.repositories / f"{name}.git", "config", key, value)
+
+    def commit_bomb(self, name: str, file: str, depth: int) -> None:
+        """
+        Commit a folder that contains the next one ten times, and so on.
+
+        The repository stays tiny and has 10 to the power of *depth* files.
+        """
+        self.commit(name, {})
+        bare = self.repositories / f"{name}.git"
+        below = f"100644 blob {_git(bare, 'hash-object', '-w', os.devnull)}"
+        names = [file]
+        for _ in range(depth):
+            tree = "".join(f"{below}\t{n}\n" for n in names)
+            below = f"040000 tree {_git(bare, 'mktree', given=tree)}"
+            names = list("abcdefghij")
+        root = _git(
+            bare, "mktree", given="".join(f"{below}\t{n}\n" for n in names)
+        )
+        commit = _git(
+            bare,
+            *("-c", "user.name=a", "-c", "user.email=a@example.org"),
+            *("commit-tree", "-m", "bomb", root),
+        )
+        _git(bare, "update-ref", "refs/heads/main", commit)
 
     def tag(self, name: str, tag: str) -> None:
         """
@@ -256,15 +288,17 @@ class _Handler(BaseHTTPRequestHandler):
         self, content: Any, status: int = 200, following: str = ""
     ) -> None:
         body = json.dumps(content).encode()
-        self._answer(status, {"X-Next-Page": following}, body)
+        headers = {"X-Next-Page": following} | self.owner.extra
+        self._answer(status, headers, body)
 
 
-def _git(folder: Path, *arguments: str) -> str:
+def _git(folder: Path, *arguments: str, given: str = "") -> str:
     folder.mkdir(parents=True, exist_ok=True)
     return subprocess.run(  # noqa: S603
         ["git", *arguments],  # noqa: S607
         cwd=folder,
         env=_GIT,
+        input=given,
         check=True,
         capture_output=True,
         text=True,

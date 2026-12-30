@@ -57,6 +57,7 @@ class JobLimits(BaseModel):
 
     file_bytes: int
     collections: int
+    files: int
 
 
 class Order(BaseModel):

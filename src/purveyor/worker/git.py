@@ -14,9 +14,11 @@ import signal
 import subprocess
 import tempfile
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
+from typing import IO
 from urllib.parse import quote, urlsplit
 
 from purveyor._tracing import span
@@ -35,6 +37,10 @@ from purveyor.worker.reading import (
 
 _LOOK_SECONDS = 60
 _FETCH_SECONDS = 600
+#: So much git may print. The paths of a million files fit in.
+_OUTPUT_MEGABYTES = 100
+#: At the end is why git has failed.
+_REASON_BYTES = 64 * 1024
 #: Variables of the runner that git may see. Its tokens are not among them.
 _PASSED_ON = (
     "PATH",
@@ -78,12 +84,15 @@ class Trust:
 class Repository:
     """
     A repository on a server.
+
+    Fetching it may write files of *megabytes* to the disk at most.
     """
 
     url: str
     ref: str | None
     login: Login | None
     trust: Trust
+    megabytes: int
 
     def find(self) -> tuple[Repository, str, str]:
         """
@@ -97,12 +106,7 @@ class Repository:
             # lead to a server this source may not read.
             if self.url.endswith(".git") or not _REDIRECTED.search(error.said):
                 raise
-        full = Repository(
-            url=f"{self.url}.git",
-            ref=self.ref,
-            login=self.login,
-            trust=self.trust,
-        )
+        full = replace(self, url=f"{self.url}.git")
         return full, *full._look()
 
     def _look(self) -> tuple[str, str]:
@@ -149,6 +153,7 @@ class Repository:
                     ref,
                 ],
                 seconds=_FETCH_SECONDS,
+                megabytes=self.megabytes,
             )
         commit = self.run(folder, ["rev-parse", "FETCH_HEAD^{commit}"])
         return commit.decode().strip()
@@ -159,34 +164,73 @@ class Repository:
         arguments: Sequence[str],
         *,
         seconds: float = _LOOK_SECONDS,
+        megabytes: int = _OUTPUT_MEGABYTES,
         given: bytes = b"",
     ) -> bytes:
         """
         Run git in *folder* and return what it prints.
         """
-        git = subprocess.Popen(  # noqa: S603
-            ["git", *arguments],  # noqa: S607
-            cwd=folder,
-            env=self._environment(folder),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-        try:
-            out, err = git.communicate(given, timeout=seconds)
-        except subprocess.TimeoutExpired:
-            raise SourceError(
-                "timeout", f"the server took longer than {seconds} seconds"
-            ) from None
-        finally:
-            if git.returncode is None:
-                # Also its helpers, which do the network traffic.
-                os.killpg(git.pid, signal.SIGKILL)
-                git.communicate()
-        if git.returncode != 0:
-            raise _GitError(err.decode("utf-8", "replace"))
-        return out
+        with self.printed(
+            folder, arguments, seconds=seconds, megabytes=megabytes, given=given
+        ) as out:
+            return out.read()
+
+    @contextmanager
+    def printed(
+        self,
+        folder: Path,
+        arguments: Sequence[str],
+        *,
+        seconds: float = _LOOK_SECONDS,
+        megabytes: int = _OUTPUT_MEGABYTES,
+        given: bytes = b"",
+    ) -> Iterator[IO[bytes]]:
+        """
+        Run git in *folder* and provide what it prints as a file.
+
+        No file that git writes gets larger than *megabytes*. That includes
+        its output: a tiny repository can have billions of paths, which would
+        not fit into the memory.
+        """
+        most = megabytes * 1024 * 1024
+        with (
+            tempfile.TemporaryFile(dir=folder) as out,
+            tempfile.TemporaryFile(dir=folder) as err,
+        ):
+            git = subprocess.Popen(  # noqa: S603
+                [  # noqa: S607
+                    *("sh", "-c", 'ulimit -f "$0" && exec git "$@"'),
+                    *(str(most // 512), *arguments),
+                ],
+                cwd=folder,
+                env=self._environment(folder),
+                stdin=subprocess.PIPE,
+                stdout=out,
+                stderr=err,
+                start_new_session=True,
+            )
+            try:
+                git.communicate(given, timeout=seconds)
+            except subprocess.TimeoutExpired:
+                raise SourceError(
+                    "timeout", f"the server took longer than {seconds} seconds"
+                ) from None
+            finally:
+                if git.returncode is None:
+                    # Also its helpers, which do the network traffic.
+                    os.killpg(git.pid, signal.SIGKILL)
+                    git.communicate()
+            if git.returncode != 0:
+                err.seek(max(err.seek(0, os.SEEK_END) - _REASON_BYTES, 0))
+                said = err.read().decode("utf-8", "replace")
+                if git.returncode == -signal.SIGXFSZ or _is_full(folder, most):
+                    raise SourceError(
+                        "repository_too_large",
+                        f"git needs a file of more than {megabytes} MB for it",
+                    )
+                raise _GitError(said)
+            out.seek(0)
+            yield out
 
     def _environment(self, folder: Path) -> dict[str, str]:
         settings = {
@@ -194,6 +238,10 @@ class Repository:
             "http.followRedirects": "false",
             "http.lowSpeedLimit": "1000",
             "http.lowSpeedTime": "60",
+            # Always one file, so that its size can be limited.
+            "fetch.unpackLimit": "1",
+            # Larger files are not held in memory while they are unpacked.
+            "core.bigFileThreshold": "16m",
         }
         if self.trust.ca_bundle:
             settings["http.sslCAInfo"] = str(self.trust.ca_bundle)
@@ -243,6 +291,18 @@ class Repository:
         for option in options:
             command += ["-o", option]
         return shlex.join(command)
+
+
+def _is_full(folder: Path, most: int) -> bool:
+    """
+    Tell whether a file in *folder* has reached the limit.
+
+    Git often does not say so itself: it blames the program that it started.
+    """
+    return any(
+        file.is_file() and file.stat().st_size >= most
+        for file in folder.rglob("*")
+    )
 
 
 class _GitError(SourceError):
@@ -344,21 +404,21 @@ def _entries(
     selection: Selection,
 ) -> Iterator[Entry]:
     below = ["--", path] if path else []
-    listed = repository.run(
-        folder, ["ls-tree", "-r", "-z", "--full-tree", "FETCH_HEAD", *below]
-    )
+    listing = ["ls-tree", "-r", "-z", "--full-tree", "FETCH_HEAD", *below]
     blobs = []
-    for line in listed.split(b"\0")[:-1]:
-        about, _, raw = line.partition(b"\t")
-        mode, kind, blob = about.decode().split(" ")
-        name = raw.decode("utf-8", "surrogateescape")
-        # Anything else is a submodule.
-        if kind != "blob" or not selection.wants(name):
-            continue
-        if mode == "120000":
-            yield link(name)
-        else:
-            blobs.append((name, blob))
+    with repository.printed(folder, listing) as listed:
+        for number, (mode, name, blob) in enumerate(
+            _wanted(listed, selection), 1
+        ):
+            # Not all of them count for the server, so there is some room.
+            if number > 2 * selection.files:
+                raise SourceError(
+                    "too_many_files", f"far more than {selection.files} files"
+                )
+            if mode == "120000":
+                yield link(name)
+            else:
+                blobs.append((name, blob))
     sizes = _sizes(repository, folder, [blob for _, blob in blobs])
     for name, blob in blobs:
         size = sizes.get(blob)
@@ -372,6 +432,31 @@ def _entries(
             url=f"{web}/{_quoted(name)}" if web else "",
             read=partial(repository.run, folder, ["cat-file", "blob", blob]),
         )
+
+
+def _wanted(
+    listed: IO[bytes], selection: Selection
+) -> Iterator[tuple[str, str, str]]:
+    """
+    Yield mode, path and id of the wanted files in the output of ls-tree.
+    """
+    for line in _split(listed):
+        about, _, raw = line.partition(b"\t")
+        mode, kind, blob = about.decode().split(" ")
+        name = raw.decode("utf-8", "surrogateescape")
+        # Anything else is a submodule.
+        if kind == "blob" and selection.wants(name):
+            yield mode, name, blob
+
+
+def _split(listed: IO[bytes]) -> Iterator[bytes]:
+    """
+    Yield what is between the NUL characters, without loading all at once.
+    """
+    rest = b""
+    while part := listed.read(1024 * 1024):
+        *lines, rest = (rest + part).split(b"\0")
+        yield from lines
 
 
 def _sizes(

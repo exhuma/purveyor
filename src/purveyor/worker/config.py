@@ -118,6 +118,11 @@ class Config(_Section):
     token_file: _Path | None = None
     ca_file: _Path | None = None
     known_hosts_file: _Path | None = None
+    #: So long one job may take, and so much git may write to the disk for one
+    #: repository. A shared runner must not be busy or full because of one
+    #: space.
+    job_minutes: Annotated[int, Field(gt=0, le=24 * 60)] = 30
+    repository_megabytes: Annotated[int, Field(gt=0)] = 1024
     hosts: dict[_Host, HostSection] = {}
     folders: dict[_Name, FolderSection] = {}
     credentials: dict[_Name, CredentialSection] = {}

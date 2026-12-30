@@ -10,11 +10,11 @@ import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from purveyor.sources.settings import GitLabSettings
 from purveyor.worker.git import Login, Repository, Trust, find_repository
@@ -36,9 +36,15 @@ _LISTING = {
 }
 
 
+#: A page of projects has a few hundred kilobytes.
+_ANSWER_BYTES = 10 * 1024 * 1024
+#: More pages mean a group that is far too large, or a server that never ends.
+_MOST_PAGES = 100
+
+
 class _Project(BaseModel):
     id: int
-    path_with_namespace: str
+    path_with_namespace: Annotated[str, Field(max_length=2000)]
     default_branch: str | None = None
     archived: bool = False
 
@@ -54,6 +60,7 @@ class GitLabReader:
     trust: Trust
     certificates: ssl.SSLContext
     most_projects: int
+    megabytes: int
 
     def collections(
         self, selection: Selection, report: Report, folder: Path
@@ -71,6 +78,7 @@ class GitLabReader:
                             ref=self.settings.ref or project.default_branch,
                             login=self.login,
                             trust=self.trust,
+                            megabytes=self.megabytes,
                         ),
                         key=str(project.id),
                         name=path,
@@ -100,7 +108,8 @@ class GitLabReader:
         found: dict[int, _Project] = {}
         with httpx.Client(
             base_url=f"{self.settings.url}/api/v4/",
-            headers={"PRIVATE-TOKEN": token} if token else {},
+            headers={"Accept-Encoding": "identity"}
+            | ({"PRIVATE-TOKEN": token} if token else {}),
             verify=self.certificates,
             timeout=30,
         ) as client:
@@ -148,7 +157,7 @@ class _Api:
         """
         found: list[_Project] = []
         page = "1"
-        while page:
+        for _ in range(_MOST_PAGES):
             answer = self._get(
                 f"groups/{quote(group, safe='')}/projects",
                 group,
@@ -163,7 +172,11 @@ class _Api:
                     group,
                 )
             page = answer.headers.get("X-Next-Page", "")
-        return found
+            if not page:
+                return found
+        raise SourceError(
+            "too_many_projects", f"more than {_MOST_PAGES} pages", group
+        )
 
     def project(self, path: str) -> _Project:
         """
@@ -174,7 +187,13 @@ class _Api:
 
     def _get(self, url: str, subject: str, **query: str) -> httpx.Response:
         try:
-            answer = request(self.client, "GET", url, params=query)
+            answer = request(
+                self.client,
+                "GET",
+                url,
+                params=query,
+                most_bytes=_ANSWER_BYTES,
+            )
         except UnreachableError as error:
             raise SourceError(
                 "gitlab_unavailable", f"GitLab does not answer: {error}"

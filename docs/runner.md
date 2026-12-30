@@ -94,6 +94,10 @@ ca_file = "/etc/purveyor/ca.pem"
 # The host keys for ssh.
 known_hosts_file = "/etc/purveyor/known_hosts"
 
+# So much one source may cost. These are the defaults.
+job_minutes = 30
+repository_megabytes = 1024
+
 # The servers to read from. The runner reads from no others.
 [hosts."gitlab.example.org"]
 spaces = ["*"]
@@ -124,6 +128,11 @@ spaces = ["design"]
   source has one.
 - **`username`** is needed if a server wants a certain name with a token, such as
   the deploy tokens of GitLab. Otherwise any name will do.
+- **`job_minutes`** is how long the runner works on one source. After that, the
+  source reports `job_timeout`, and the other sources get their turn. Allow more
+  if a GitLab group with hundreds of projects does not finish.
+- **`repository_megabytes`** is how large the files of git may get for one
+  repository. Above that, the source reports `repository_too_large`.
 - **`PURVEYOR_RUNNER_SERVER` and `PURVEYOR_RUNNER_TOKEN`** in the environment go
   before `server` and `token_file`.
 
@@ -151,8 +160,11 @@ After a change, restart the runner.
   folder that is deleted after the job. If nothing has changed, nothing is
   fetched.
 - **The temporary folder** has to take one repository at a time, without the
-  files that are too large anyway. A repository can fill the disk: give the
-  container a limited one if you don't trust everybody.
+  files that are too large anyway. Git writes an index beside the repository, so
+  have room for twice `repository_megabytes`.
+- **The memory:** git can need several times the size of a file to unpack a
+  repository that was made to do harm. If you don't trust everybody, limit the
+  memory of the container.
 - **Symbolic links are not followed**, and submodules are left out. Files with
   Git LFS arrive as the small text that stands for them.
 - **Redirects are not followed**, except from an address to the same one with

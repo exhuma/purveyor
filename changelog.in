@@ -13,6 +13,11 @@ unreleased  ; security; Read only from servers that the configuration of a runne
     without ``[hosts]`` read from any server that it could reach, also in
     your own network. Add a section for each server before you update, or
     its sources stop syncing. Folders need nothing new."
+unreleased  ; security; Stop reading a source that takes too long or gets too large for a runner ; ;;*;"By default
+    after 30 minutes, and when git needs a file of more than 1024 MB for one
+    repository. ``job_minutes`` and ``repository_megabytes`` in the
+    configuration of the runner change that. There are fixed limits for the
+    number of paths and for the answers of GitLab."
 unreleased  ; changed ; Let spaces take turns when they wait for the same runner ; ; ; ;
 0.3.0       ; changed ; List the files of a source without loading their contents ; ;;*;"``files()``
     yields files without ``content``. Call ``open()`` on the files you need: it
