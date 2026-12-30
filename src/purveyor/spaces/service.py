@@ -2,8 +2,7 @@
 The rules of spaces: who may create, see and manage them.
 
 The library knows one permission, :data:`MANAGE`. All others belong to the
-application, which names them in :class:`SpacePolicy` and decides what they
-allow.
+application, which names them in ``SpacePolicy`` and decides what they allow.
 """
 
 import logging
@@ -11,8 +10,7 @@ import re
 import uuid
 from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
@@ -34,6 +32,7 @@ from purveyor.spaces.models import (
     RoleGrant,
     Space,
 )
+from purveyor.spaces.policy import SpacePolicy, require_may_create
 from purveyor.sync.content import delete_unused_blobs
 from purveyor.texts import checked_name, checked_text
 from purveyor.tokens import hash_token, new_token
@@ -44,20 +43,6 @@ MANAGE = "manage"
 _log = logging.getLogger(__name__)
 
 _SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class SpacePolicy:
-    """
-    What the application and its operator decide about spaces.
-
-    *permissions* are the application's own permission names. *create_role*
-    limits creating spaces to a role; ``None`` lets every user do it.
-    """
-
-    permissions: frozenset[str] = field(default_factory=frozenset)
-    create_role: str | None = None
-    invitation_lifetime: timedelta = timedelta(days=7)
 
 
 class SpaceService:
@@ -87,20 +72,19 @@ class SpaceService:
 
         Raise ConflictError if *slug* is or ever was in use.
         """
-        role = self._policy.create_role
-        if role is not None and role not in user.roles:
-            raise ForbiddenError("you may not create spaces")
         if not _SLUG.fullmatch(slug):
             raise InvalidError(
                 "a short name has 1 to 63 lower-case letters, digits and "
                 "hyphens, and starts and ends with a letter or digit"
             )
         now = self._clock()
+        require_may_create(self._session, self._policy, user, slug, now)
         space = Space(
             slug=slug,
             name=checked_name(name),
             description=_checked_description(description),
             created_at=now,
+            created_by=user.subject,
         )
         try:
             with self._session.begin_nested():
@@ -198,8 +182,12 @@ class SpaceService:
         Its short name can't be used again. Others may still trust it, such as
         a runner that lists the spaces allowed to use a folder.
         """
-        self._session.delete(self.managed(user, slug))
-        self._session.add(FormerSpace(slug=slug))
+        space = self.managed(user, slug)
+        former = FormerSpace(
+            slug=slug, created_by=space.created_by, deleted_at=self._clock()
+        )
+        self._session.delete(space)
+        self._session.add(former)
         self._session.flush()
         delete_unused_blobs(self._session)
         _log.info("Space deleted", extra=by(user, slug))

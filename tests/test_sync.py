@@ -21,7 +21,7 @@ from purveyor.sync.content import files
 from purveyor.sync.delivery import Delivery, Limits
 from purveyor.sync.models import Blob, Collection, Job
 from tests.conftest import PANTRY, FakeClock
-from tests.pantry import ANN, GIT, Pantry
+from tests.pantry import ANN, GIT, ROOT, Pantry
 from tests.runner_client import FakeRunner
 
 SOUP = {"soup.txt": b"water", "sweet/cake.txt": b"flour"}
@@ -564,13 +564,15 @@ def test_stored_token(pantry: Pantry, runner: FakeRunner) -> None:
 def test_deleted_space_hands_nothing_on(pantry: Pantry) -> None:
     """
     Ensure nobody gets at a runner's folder by reusing a space's short name.
+
+    Not even an admin, who may take the names that a shared runner lists.
     """
     _, shared = pantry.add_runner(None)
     shared.register("folder", folders={"shelf": ["kitchen"]})
     with pantry.sessions.begin() as session:
         SpaceService(session, PANTRY).delete(ANN, "kitchen")
-    with pytest.raises(ConflictError):
-        pantry.add_space("kitchen")
+    with pantry.sessions() as session, pytest.raises(ConflictError):
+        SpaceService(session, PANTRY).create(ROOT, slug="kitchen", name="K")
 
 
 def test_new_interval_counts_from_now(

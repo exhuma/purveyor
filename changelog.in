@@ -3,6 +3,12 @@
 # -*- release-file: changelog-releases.yaml -*-
 # -*- issue-url-template: https://github.com/exhuma/purveyor/issues/{id} -*-
 # version   ; type    ; subject                       ; issues ;i;h; detail
+unreleased  ; security; Reserve the short names of spaces that a shared runner names in its configuration ; ;;*;"Only
+    admins can create such a space. An application can reserve more names with
+    ``SpacePolicy.reserved``."
+unreleased  ; security; Limit how many spaces one person can create, to 10 by default ; ;;*;"Admins have no
+    limit. Deleted spaces count for 30 days. ``SpacePolicy.spaces_per_person``
+    changes the number."
 0.3.0       ; changed ; List the files of a source without loading their contents ; ;;*;"``files()``
     yields files without ``content``. Call ``open()`` on the files you need: it
     returns a binary stream. It raises ``NotFoundError`` if a sync has removed

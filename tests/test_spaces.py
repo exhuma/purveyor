@@ -15,11 +15,13 @@ from purveyor.errors import (
     InvalidError,
     NotFoundError,
 )
+from purveyor.runners.service import RunnerService
 from purveyor.spaces import (
     MANAGE,
     Invitation,
     Member,
     RoleGrant,
+    Space,
     SpacePolicy,
     SpaceService,
 )
@@ -177,6 +179,59 @@ def test_short_name_of_a_deleted_space_stays_taken(
     with pytest.raises(ConflictError):
         spaces.create(BEN, slug="kitchen", name="Kitchen")
     assert spaces.visible(BEN) == []
+
+
+def test_number_of_spaces_for_one_person(
+    session: Session, clock: FakeClock
+) -> None:
+    """
+    Ensure nobody but an admin can fill the application with spaces.
+    """
+    limited = SpaceService(session, SpacePolicy(spaces_per_person=2), clock)
+    limited.create(BEN, slug="bar", name="Bar")
+    limited.create(BEN, slug="cellar", name="Cellar")
+    limited.delete(BEN, "cellar")
+    with pytest.raises(ForbiddenError, match="2 spaces"):
+        limited.create(BEN, slug="attic", name="Attic")
+    assert _all_slugs(session) == {"kitchen", "bar"}
+
+    limited.create(ANN, slug="attic", name="Attic")
+    root = person("root", admin=True)
+    for number in range(3):
+        limited.create(root, slug=f"room-{number}", name="Room")
+    # The deleted one no longer counts, the other one does.
+    clock.advance(timedelta(days=31))
+    limited.create(BEN, slug="garden", name="Garden")
+    with pytest.raises(ForbiddenError):
+        limited.create(BEN, slug="shed", name="Shed")
+
+
+def _all_slugs(session: Session) -> set[str]:
+    return set(session.scalars(select(Space.slug)))
+
+
+@pytest.mark.parametrize("kind", ["hosts", "folders", "credentials"])
+def test_reserved_short_names(
+    session: Session, clock: FakeClock, kind: str
+) -> None:
+    """
+    Ensure only an admin can create a space that a shared runner trusts.
+    """
+    policy = SpacePolicy(reserved=frozenset({"default"}))
+    reserving = SpaceService(session, policy, clock)
+    runners = RunnerService(session, reserving, clock)
+    root = person("root", admin=True)
+    shared, _ = runners.create_shared(root, name="shared")
+    own, _ = runners.create(ANN, "kitchen", name="own")
+    for runner, slug in ((shared, "company"), (own, "bar")):
+        runner.capabilities = {kind: [{"name": "x", "spaces": [slug, "*"]}]}
+    session.flush()
+    for slug in ("default", "company"):
+        with pytest.raises(ForbiddenError, match="reserved"):
+            reserving.create(BEN, slug=slug, name="Mine now")
+        reserving.create(root, slug=slug, name="As planned")
+    # Nobody can reserve names with a runner of their own.
+    reserving.create(BEN, slug="bar", name="Bar")
 
 
 @pytest.mark.parametrize("bad", ["a\0b", "x" * 5001])

@@ -33,6 +33,15 @@ class Capabilities(BaseModel):
     folders: tuple[Offer, ...] = ()
     credentials: tuple[Offer, ...] = ()
 
+    @property
+    def spaces(self) -> frozenset[str]:
+        """
+        The short names of all spaces that may use something of the runner.
+        """
+        offers = (*(self.hosts or ()), *self.folders, *self.credentials)
+        named = frozenset[str]().union(*(offer.spaces for offer in offers))
+        return named - {EVERY_SPACE}
+
     def has_host(self, name: str, space: str) -> bool:
         """
         Return whether the runner reads from the host for *space*.
