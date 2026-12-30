@@ -14,8 +14,9 @@ from sqlalchemy import ColumnElement, Row, and_, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from purveyor.runners.capabilities import Capabilities
 from purveyor.runners.models import Runner
-from purveyor.runners.service import Capabilities, capabilities
+from purveyor.runners.service import capabilities
 from purveyor.sources.models import CredentialKind, Source
 from purveyor.sources.settings import host_of
 from purveyor.spaces.models import Space

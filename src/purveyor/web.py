@@ -36,8 +36,9 @@ from purveyor.errors import (
     NotFoundError,
     PurveyorError,
 )
+from purveyor.runners.capabilities import Capabilities
 from purveyor.runners.models import Runner
-from purveyor.runners.service import Capabilities, authenticate
+from purveyor.runners.service import authenticate
 from purveyor.sources.models import CredentialKind, Source
 from purveyor.spaces.models import Space
 from purveyor.sync import queue

@@ -7,7 +7,6 @@ import uuid
 from collections.abc import Sequence
 from datetime import timedelta
 
-from pydantic import BaseModel
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
@@ -20,15 +19,13 @@ from purveyor.errors import (
     NotFoundError,
 )
 from purveyor.identity import Principal
+from purveyor.runners.capabilities import Capabilities
 from purveyor.runners.models import Runner
 from purveyor.sources.models import Source
 from purveyor.spaces.models import Space
 from purveyor.spaces.service import SpaceService
 from purveyor.texts import checked_name
 from purveyor.tokens import hash_token, new_token
-
-#: Stands for all spaces in an offer. No short name of a space looks like this.
-EVERY_SPACE = "*"
 
 #: How many runners a space can have.
 MAX_RUNNERS = 20
@@ -37,48 +34,6 @@ MAX_RUNNERS = 20
 _SEEN_STEP = timedelta(seconds=30)
 
 _log = logging.getLogger(__name__)
-
-
-class Offer(BaseModel):
-    """
-    A folder, access token or host in the configuration of a runner.
-
-    Only the *name* is known here, never the path or the token. *spaces* are
-    the short names of the spaces that may use it, or ``*`` for every space
-    the runner works for.
-    """
-
-    name: str
-    spaces: frozenset[str]
-
-
-class Capabilities(BaseModel):
-    """
-    What a runner can do, as it says itself. Without *hosts*, it reads any.
-    """
-
-    adapters: frozenset[str] = frozenset()
-    hosts: tuple[Offer, ...] | None = None
-    folders: tuple[Offer, ...] = ()
-    credentials: tuple[Offer, ...] = ()
-
-    def has_host(self, name: str, space: str) -> bool:
-        """
-        Return whether the runner reads from the host for *space*.
-        """
-        return self.hosts is None or _offered(self.hosts, name, space)
-
-    def has_folder(self, name: str, space: str) -> bool:
-        """
-        Return whether *space* may use the folder.
-        """
-        return _offered(self.folders, name, space)
-
-    def has_credential(self, name: str, space: str) -> bool:
-        """
-        Return whether *space* may use the access token.
-        """
-        return _offered(self.credentials, name, space)
 
 
 class RunnerService:
@@ -247,13 +202,6 @@ def may_serve(runner: Runner, space: Space) -> bool:
     if runner.shared:
         return space.accepts_shared_runners
     return runner.space_id == space.id
-
-
-def _offered(offers: Sequence[Offer], name: str, space: str) -> bool:
-    return any(
-        o.name == name and not o.spaces.isdisjoint({space, EVERY_SPACE})
-        for o in offers
-    )
 
 
 def _require_admin(user: Principal) -> None:

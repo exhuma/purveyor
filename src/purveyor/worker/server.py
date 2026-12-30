@@ -12,7 +12,7 @@ import httpx
 from opentelemetry import propagate
 from pydantic import BaseModel, ValidationError
 
-from purveyor.runners.service import Capabilities
+from purveyor.runners.capabilities import Capabilities
 from purveyor.sync.delivery import Problem
 from purveyor.worker.requests import UnreachableError, request
 

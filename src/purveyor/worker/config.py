@@ -19,7 +19,7 @@ from pydantic import (
 )
 
 from purveyor.errors import PurveyorError
-from purveyor.runners.service import Capabilities, Offer
+from purveyor.runners.capabilities import Capabilities, Offer
 
 SERVER_ENV = "PURVEYOR_RUNNER_SERVER"
 TOKEN_ENV = "PURVEYOR_RUNNER_TOKEN"  # noqa: S105
