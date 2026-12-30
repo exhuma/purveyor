@@ -3,11 +3,13 @@ Do one job: read a source and deliver its files.
 """
 
 import logging
+import signal
 import ssl
 import threading
 import time
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -48,6 +50,15 @@ from purveyor.worker.server import (
 )
 
 _log = logging.getLogger(__name__)
+
+
+class _TimeUpError(BaseException):
+    """
+    The job has taken too long.
+
+    Like KeyboardInterrupt, it is no Exception: nobody may mistake it for a
+    fault of one repository and go on with the next.
+    """
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -111,8 +122,10 @@ def _attempt(link: JobLink, order: Order, tools: Tools, tally: _Tally) -> str:
     Read and deliver. Whatever goes wrong with the source ends the job.
     """
     report = tally.report
+    minutes = tools.config.job_minutes
     try:
-        _deliver_all(link, order, tools, tally)
+        with _at_most(minutes * 60):
+            _deliver_all(link, order, tools, tally)
         state = "succeeded"
         if not report.complete and not tally.collections:
             state = "failed"
@@ -122,6 +135,9 @@ def _attempt(link: JobLink, order: Order, tools: Tools, tally: _Tally) -> str:
         found = error.problem
     except RefusedError as error:
         found = problem(error.code, str(error))
+    except _TimeUpError:
+        text = f"the runner stopped after {minutes} minutes"
+        found = problem("job_timeout", text)
     except JobLostError, UnreachableError:
         raise
     except Exception:
@@ -132,6 +148,34 @@ def _attempt(link: JobLink, order: Order, tools: Tools, tally: _Tally) -> str:
     return "failed"
 
 
+@contextmanager
+def _at_most(seconds: float) -> Iterator[None]:
+    """
+    Raise _TimeUpError in here after some time, whatever is going on.
+
+    A server that answers one byte at a time never runs into the time limits
+    of single requests. Only the main thread of a program can do this.
+    """
+    over = False
+
+    def stop(_signal: int, _frame: object) -> None:
+        if not over:
+            raise _TimeUpError
+
+    before = signal.signal(signal.SIGALRM, stop)
+    # Again after a while, in case something has swallowed the first one.
+    signal.setitimer(signal.ITIMER_REAL, seconds, 60)
+    try:
+        try:
+            yield
+        finally:
+            # The time can also run out right here.
+            over = True
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
 def _deliver_all(
     link: JobLink, order: Order, tools: Tools, tally: _Tally
 ) -> None:
@@ -140,6 +184,7 @@ def _deliver_all(
         include=order.include,
         exclude=order.exclude,
         file_bytes=order.limits.file_bytes,
+        files=order.limits.files,
     )
     with TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         for collection in reader.collections(
@@ -254,6 +299,7 @@ def reader_for(order: Order, tools: Tools) -> Reader:
                 ref=settings.ref,
                 login=login,
                 trust=tools.trust,
+                megabytes=config.repository_megabytes,
             ),
             path=settings.path,
         )
@@ -263,6 +309,7 @@ def reader_for(order: Order, tools: Tools) -> Reader:
         trust=tools.trust,
         certificates=tools.certificates,
         most_projects=order.limits.collections,
+        megabytes=config.repository_megabytes,
     )
 
 

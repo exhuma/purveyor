@@ -12,7 +12,7 @@ import httpx
 from opentelemetry import propagate
 from pydantic import BaseModel, ValidationError
 
-from purveyor.runners.service import Capabilities
+from purveyor.runners.capabilities import Capabilities
 from purveyor.sync.delivery import Problem
 from purveyor.worker.requests import UnreachableError, request
 
@@ -57,6 +57,7 @@ class JobLimits(BaseModel):
 
     file_bytes: int
     collections: int
+    files: int
 
 
 class Order(BaseModel):
@@ -109,7 +110,7 @@ class Server:
         """
         Say what the runner can do. Return its id and name.
         """
-        body = able.model_dump(mode="json", exclude_none=True)
+        body = able.model_dump(mode="json")
         answer = self.send("PUT", "runner", attempts=1, json=body)
         return dict(_json(answer))
 

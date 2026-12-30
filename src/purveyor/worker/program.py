@@ -72,6 +72,7 @@ class Runner:
             extra={
                 "purveyor.runner.id": str(said.get("id", "")),
                 "purveyor.runner.adapters": sorted(adapters),
+                "purveyor.runner.hosts": len(able.hosts),
             },
         )
 

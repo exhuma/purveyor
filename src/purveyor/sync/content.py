@@ -61,25 +61,27 @@ def files(session: Session, source_id: uuid.UUID) -> Iterator[StoredFile]:
 
     This loads no contents: open the files you need.
     """
-    rows = session.execute(
+    query = (
         select(Collection, File)
         .join(File, File.collection_id == Collection.id)
         .where(Collection.source_id == source_id, Collection.job_id.is_(None))
         .order_by(Collection.name, Collection.id, File.path)
         .execution_options(yield_per=100)
     )
-    for collection, file in rows:
-        yield StoredFile(
-            collection=collection.name,
-            revision=collection.revision,
-            path=file.path,
-            # Present files always have their content.
-            sha256=cast(str, file.sha256),
-            size=file.size,
-            url=file.url,
-            author=file.author,
-            _session=session,
-        )
+    # Closed even if the caller stops in the middle.
+    with session.execute(query) as rows:
+        for collection, file in rows:
+            yield StoredFile(
+                collection=collection.name,
+                revision=collection.revision,
+                path=file.path,
+                # Present files always have their content.
+                sha256=cast(str, file.sha256),
+                size=file.size,
+                url=file.url,
+                author=file.author,
+                _session=session,
+            )
 
 
 def store_blob(session: Session, content: bytes) -> str:

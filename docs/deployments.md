@@ -30,9 +30,10 @@ flowchart LR
     B --> R[(Repositories<br/>and folders)]
 ```
 
-You create a space, add the address of a repository and are done. The
-application starts its built-in runner and registers it. You never see a
-runner token.
+You list the servers and folders to read in the configuration of the built-in
+runner. Then you create a space, add the address of a repository and are done.
+The application starts the runner and registers it. You never see a runner
+token.
 
 - **Sign-in:** without it, everybody who reaches the server is you. That is fine
   while the server, your browser and your agents are on one machine. If anything
@@ -85,7 +86,9 @@ runner to its space:
 Teams without such needs keep using the shared runners. If these reach different
 servers, each one announces its hosts and only gets the jobs for them. More
 runners also share the work: each job goes to the first suitable one that asks.
-A job that no runner fits stays in the queue.
+People take turns with the spaces they have created, so nobody holds up the
+others for long with many spaces or slow sources. Spaces that an admin has
+created each have their own turn. A job that no runner fits stays in the queue.
 
 The built-in runner should be switched off here. It runs next to the server's
 own secrets and in the server's network.
@@ -116,9 +119,13 @@ space, who then removes the old user.
   data from one to the other. SQLite takes one writer at a time and suits a
   single server process. If your application offers both, choose PostgreSQL
   when you expect many teams.
-- **Who may create spaces.** By default everybody. `"*"` on a shared runner then
+- **Who may create spaces.** By default everybody, up to ten each. `"*"` on a shared runner then
   opens a folder to everybody who can sign in. Before a deployment gets users
   who should not read it, name the spaces instead.
+- **How much a space may hold.** By default, one source can deliver 200 MB, and
+  all sources of a space together 600 MB. With ten spaces each, that is 6 GB per
+  person. If you don't know everybody who can sign in, limit who may create
+  spaces.
 - **Stored tokens.** Every manager of a space can get at them by adding a
   runner. That is fine while they trust each other.
 
@@ -136,6 +143,13 @@ small ones simple:
 - **Let admins appoint managers** (`SpaceService.appoint_manager`). Without it,
   nobody can take over the spaces of the fixed user.
 - **Make `SpacePolicy.create_role` a setting**, so that a company can limit who
-  creates spaces.
+  creates spaces. `spaces_per_person` is worth one as well.
+- **Choose the limits** in `RunnerApi.limits` to fit your content. `Limits` has
+  numbers for one source, and `full_sources` says how many times as much all
+  sources of a space may have together.
+- **Tell operators to limit the calls** of `POST /claims` in front of the server
+  if strangers can sign in: everybody with a space can create a runner token.
+- **Reserve the short names your application gives a meaning to**, such as a
+  space that it creates itself, with `SpacePolicy.reserved`.
 
 `tests/test_growth.py` takes one deployment through all three profiles.

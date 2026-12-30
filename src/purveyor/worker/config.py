@@ -19,7 +19,7 @@ from pydantic import (
 )
 
 from purveyor.errors import PurveyorError
-from purveyor.runners.service import Capabilities, Offer
+from purveyor.runners.capabilities import Capabilities, Offer
 
 SERVER_ENV = "PURVEYOR_RUNNER_SERVER"
 TOKEN_ENV = "PURVEYOR_RUNNER_TOKEN"  # noqa: S105
@@ -110,7 +110,7 @@ class CredentialSection(_Section):
 
 class Config(_Section):
     """
-    All a runner knows. Without *hosts*, it reads from any server.
+    All a runner knows. It reads from no other servers than *hosts*.
     """
 
     server: Annotated[str, AfterValidator(_server)]
@@ -118,7 +118,12 @@ class Config(_Section):
     token_file: _Path | None = None
     ca_file: _Path | None = None
     known_hosts_file: _Path | None = None
-    hosts: dict[_Host, HostSection] | None = None
+    #: So long one job may take, and so much git may write to the disk for one
+    #: repository. A shared runner must not be busy or full because of one
+    #: space.
+    job_minutes: Annotated[int, Field(gt=0, le=24 * 60)] = 30
+    repository_megabytes: Annotated[int, Field(gt=0)] = 1024
+    hosts: dict[_Host, HostSection] = {}
     folders: dict[_Name, FolderSection] = {}
     credentials: dict[_Name, CredentialSection] = {}
 
@@ -141,10 +146,9 @@ class Config(_Section):
         """
         Return what the runner tells the server: names, no paths or tokens.
         """
-        hosts = None if self.hosts is None else _offers(self.hosts)
         return Capabilities(
             adapters=adapters,
-            hosts=hosts,
+            hosts=_offers(self.hosts),
             folders=_offers(self.folders),
             credentials=_offers(self.credentials),
         )

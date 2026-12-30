@@ -114,21 +114,22 @@ address gets a 422 of a different form.
 ```
 
 `hosts`, `folders` and `credentials` hold names and the spaces that may use
-them, never a path or a token. A space must exist before it is named here. The
-short name of a deleted space is never used again. `"spaces": ["*"]` offers
+them, never a path or a token. A space must exist before it is named here. Only
+an admin can create a space that a shared runner names, and the short name of a
+deleted space is never used again. `"spaces": ["*"]` offers
 something to every space the runner works for, also to those created later.
 
 `hosts` are the servers the runner reads repositories from, in lower case. A
 port belongs to the name if the address of the source has one, as in
-`git.example.org:2222`. A runner that leaves `hosts` out gets jobs for every
-host; with an empty list it gets none.
+`git.example.org:2222`. A runner without `hosts` only gets jobs for folders.
 
 The answer has the `id` and `name` of the runner, and whether it is `shared`.
 
 ## 2. Ask for a job
 
 `POST /claims` with `{"wait_seconds": 25}`. The answer is 201 with a job as
-soon as there is one, or 204 after that time (25 seconds at most).
+soon as there is one, or 204 after that time (25 seconds at most). A new job can
+take a little longer to be noticed when very many runners wait.
 
 ```json
 {
@@ -151,7 +152,8 @@ soon as there is one, or 204 after that time (25 seconds at most).
 - A runner only gets jobs it has the adapter, host, folder and credential for.
 - `credential.kind` is `none`, `runner` with a `name`, or `inline` with a
   `token`. The runner keeps such a token in memory only and never logs it.
-- `limits` apply to all collections of the source together.
+- `limits` apply to all collections of the source together. The server also has a
+  limit for the whole space, and answers 413 when the job would exceed it.
 - `ref` can be `null`, which means the default branch.
 - The runner checks its own configuration as well: it refuses a folder, a
   credential or a host that this space may not use, whatever the server says.

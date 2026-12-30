@@ -17,7 +17,7 @@ There are no releases on PyPI. Pin a git tag instead:
 
 ```toml
 dependencies = [
-    "purveyor[postgresql,runner] @ git+https://github.com/exhuma/purveyor@v0.3.0",
+    "purveyor[postgresql,runner] @ git+https://github.com/exhuma/purveyor@v0.4.0",
 ]
 ```
 

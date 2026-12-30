@@ -11,6 +11,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from purveyor.cipher import Cipher
+from purveyor.errors import NotFoundError
 from purveyor.identity import Principal
 from purveyor.runners.models import Runner
 from purveyor.runners.service import RunnerService
@@ -69,13 +70,13 @@ class Pantry:
                     code="empty_recipe", subject=file.path, message="no text"
                 )
 
-    def add_space(self, slug: str) -> None:
+    def add_space(self, slug: str, user: Principal = ANN) -> None:
         """
-        Create a space for Ann.
+        Create a space, by default for Ann.
         """
         with self.sessions.begin() as session:
             spaces = SpaceService(session, PANTRY, self.clock)
-            spaces.create(ANN, slug=slug, name=slug)
+            spaces.create(user, slug=slug, name=slug)
 
     def refuse_shared_runners(self, slug: str) -> None:
         """
@@ -149,14 +150,19 @@ class Pantry:
         """
         Return what users see of a source: paths and contents.
 
-        Each file is opened while the listing still goes on.
+        Each file is opened while the listing still goes on. If a sync has
+        just removed one, the listing starts again.
         """
-        recipes = {}
-        with self.sessions() as session:
-            for file in files(session, source.id):
-                with file.open() as stream:
-                    recipes[file.path] = stream.read()
-        return recipes
+        while True:
+            recipes = {}
+            with self.sessions() as session:
+                try:
+                    for file in files(session, source.id):
+                        with file.open() as stream:
+                            recipes[file.path] = stream.read()
+                except NotFoundError:
+                    continue
+            return recipes
 
     def outcome(self, source: Source) -> tuple[str, list[str]]:
         """

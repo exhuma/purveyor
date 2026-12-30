@@ -27,11 +27,15 @@ class SourceError(Exception):
 class Selection:
     """
     Which files the application wants, by the patterns of the job.
+
+    A collection with more than *files* of them is not worth listing: the
+    server would refuse it.
     """
 
     include: Sequence[str]
     exclude: Sequence[str]
     file_bytes: int
+    files: int
 
     def wants(self, path: str) -> bool:
         """

@@ -36,33 +36,44 @@ async def lifespan(app):
 - The machine or container needs the program `git`, and `ssh` for addresses that
   start with `ssh://`. Without `git`, the runner only reads folders.
 
-**It gives no protection.** It runs as the same user and in the same network as
-the application. Whoever may manage a space can make it read from any server
-that the application reaches, unless the configuration lists the hosts. Use a
-runner on another machine when not everybody who manages a space is trusted.
+**It reads folders and servers only when its configuration names them.** For
+public repositories on GitHub, this is enough:
+
+```toml
+[hosts."github.com"]
+spaces = ["*"]
+```
+
+**It gives no protection of its own.** It runs as the same user and in the same
+network as the application. Use a runner on another machine when not everybody
+who manages a space is trusted.
 
 To move to another runner, start that one, switch the built-in one off and
 delete it from the list of shared runners.
 
 ## A runner on its own
 
-First create the runner in the application, and copy its token. Then start the
-container:
+First create the runner in the application, and copy its token. Then write a
+file `runner.toml` that says what the runner may read:
+
+```toml
+[hosts."gitlab.example.org"]
+spaces = ["*"]
+```
+
+Start the container:
 
 ```sh
 docker run --detach --restart unless-stopped --name runner \
   --env PURVEYOR_RUNNER_SERVER=https://pantry.example.org/api/runner \
   --env PURVEYOR_RUNNER_TOKEN=run_… \
-  ghcr.io/exhuma/purveyor-runner:0.3.0
-```
-
-The log shows `Registered`. This runner reads every repository that needs no
-access token, from any server. For anything else it needs a configuration file:
-
-```sh
   --volume ./runner.toml:/etc/purveyor/runner.toml:ro \
-  ghcr.io/exhuma/purveyor-runner:0.3.0 --config /etc/purveyor/runner.toml
+  ghcr.io/exhuma/purveyor-runner:0.4.0 --config /etc/purveyor/runner.toml
 ```
+
+The log shows `Registered`, with the number of servers in
+`purveyor.runner.hosts`. This runner reads the repositories on that server that
+need no access token.
 
 Without a container, install the library with the extra `runner` and start
 `purveyor-runner --config runner.toml`.
@@ -83,7 +94,11 @@ ca_file = "/etc/purveyor/ca.pem"
 # The host keys for ssh.
 known_hosts_file = "/etc/purveyor/known_hosts"
 
-# With this section, the runner reads from no other servers.
+# So much one source may cost. These are the defaults.
+job_minutes = 30
+repository_megabytes = 1024
+
+# The servers to read from. The runner reads from no others.
 [hosts."gitlab.example.org"]
 spaces = ["*"]
 
@@ -113,8 +128,22 @@ spaces = ["design"]
   source has one.
 - **`username`** is needed if a server wants a certain name with a token, such as
   the deploy tokens of GitLab. Otherwise any name will do.
+- **`job_minutes`** is how long the runner works on one source. After that, the
+  source reports `job_timeout`, and the other sources get their turn. Allow more
+  if a GitLab group with hundreds of projects does not finish.
+- **`repository_megabytes`** is how large the files of git may get for one
+  repository. Above that, the source reports `repository_too_large`.
 - **`PURVEYOR_RUNNER_SERVER` and `PURVEYOR_RUNNER_TOKEN`** in the environment go
   before `server` and `token_file`.
+
+**Name only servers that the spaces may read.** The managers of a space choose
+the addresses. A listed server that is only reachable in your own network shows
+them everything that needs no access token.
+
+**Create a space before you name it here.** A shared runner reserves the names in
+its configuration: only an admin can create such a space. But that begins when
+the runner registers. If somebody has already taken the name, the folder or
+token is theirs to use.
 
 A mistake in the file stops the runner at once, with a message that names it.
 After a change, restart the runner.
@@ -131,8 +160,11 @@ After a change, restart the runner.
   folder that is deleted after the job. If nothing has changed, nothing is
   fetched.
 - **The temporary folder** has to take one repository at a time, without the
-  files that are too large anyway. A repository can fill the disk: give the
-  container a limited one if you don't trust everybody.
+  files that are too large anyway. Git writes an index beside the repository, so
+  have room for twice `repository_megabytes`.
+- **The memory:** git can need several times the size of a file to unpack a
+  repository that was made to do harm. If you don't trust everybody, limit the
+  memory of the container.
 - **Symbolic links are not followed**, and submodules are left out. Files with
   Git LFS arrive as the small text that stands for them.
 - **Redirects are not followed**, except from an address to the same one with

@@ -26,6 +26,11 @@ class Space(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     accepts_shared_runners: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    #: The id of the person this space counts for. Admins have no limit, and
+    #: often create spaces for others, so theirs count for nobody.
+    created_by: Mapped[str | None] = mapped_column(String(255))
+    #: When a runner last started or ended a job for this space.
+    last_served_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
 class FormerSpace(Base):
@@ -36,6 +41,8 @@ class FormerSpace(Base):
     __tablename__ = "purveyor_former_space"
 
     slug: Mapped[str] = mapped_column(String(63), primary_key=True)
+    created_by: Mapped[str | None] = mapped_column(String(255))
+    deleted_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
 class Member(Base):
