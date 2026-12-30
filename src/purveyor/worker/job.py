@@ -156,15 +156,21 @@ def _at_most(seconds: float) -> Iterator[None]:
     A server that answers one byte at a time never runs into the time limits
     of single requests. Only the main thread of a program can do this.
     """
+    over = False
 
     def stop(_signal: int, _frame: object) -> None:
-        raise _TimeUpError
+        if not over:
+            raise _TimeUpError
 
     before = signal.signal(signal.SIGALRM, stop)
     # Again after a while, in case something has swallowed the first one.
     signal.setitimer(signal.ITIMER_REAL, seconds, 60)
     try:
-        yield
+        try:
+            yield
+        finally:
+            # The time can also run out right here.
+            over = True
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, before)
